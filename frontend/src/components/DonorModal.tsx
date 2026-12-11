@@ -31,7 +31,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
   const [bloodGroup, setBloodGroup] = useState<BloodGroup>('O+');
   const [phone, setPhone] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
-  const [age, setAge] = useState('25');
+  const [dateOfBirth, setDateOfBirth] = useState('2000-01-01');
   const [gender, setGender] = useState<GenderType>('Male');
   const [mandalamId, setMandalamId] = useState<number | ''>('');
   const [panchayatId, setPanchayatId] = useState<number | ''>('');
@@ -51,7 +51,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
       setBloodGroup(editingDonor.blood_group);
       setPhone(editingDonor.phone);
       setWhatsapp(editingDonor.whatsapp || '');
-      setAge(String(editingDonor.age));
+      setDateOfBirth(editingDonor.date_of_birth || '2000-01-01');
       setGender(editingDonor.gender);
       setMandalamId(editingDonor.mandalam_id);
       setPanchayatId(editingDonor.panchayat_id);
@@ -65,7 +65,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
       setBloodGroup('O+');
       setPhone('');
       setWhatsapp('');
-      setAge('25');
+      setDateOfBirth('2000-01-01');
       setGender('Male');
       const defaultMandalam = user.scope.mandalam_id ?? hierarchy.mandalams[0]?.id ?? '';
       const defaultPanchayat =
@@ -96,12 +96,29 @@ export const DonorModal: React.FC<DonorModalProps> = ({
     [hierarchy.cities, panchayatId],
   );
 
+  const calculatedAge = useMemo(() => {
+    if (!dateOfBirth) return null;
+    const dob = new Date(`${dateOfBirth}T00:00:00`);
+    if (Number.isNaN(dob.getTime())) return null;
+    const today = new Date();
+    let years = today.getFullYear() - dob.getFullYear();
+    const m = today.getMonth() - dob.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) {
+      years -= 1;
+    }
+    return years;
+  }, [dateOfBirth]);
+
   if (!open) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cityId) {
       setError('Please select a City / Area');
+      return;
+    }
+    if (calculatedAge === null || calculatedAge < 18 || calculatedAge > 65) {
+      setError('Donor age calculated from Date of Birth must be between 18 and 65');
       return;
     }
     setSaving(true);
@@ -112,7 +129,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
         blood_group: bloodGroup,
         phone: phone.trim(),
         whatsapp: whatsapp.trim() || undefined,
-        age: Number(age),
+        date_of_birth: dateOfBirth,
         gender,
         city_id: Number(cityId),
         address_note: addressNote.trim(),
@@ -180,14 +197,26 @@ export const DonorModal: React.FC<DonorModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Age (18-65) *</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-600">Date of Birth *</label>
+                {calculatedAge !== null && (
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      calculatedAge >= 18 && calculatedAge <= 65
+                        ? 'text-emerald-700'
+                        : 'text-red-600'
+                    }`}
+                  >
+                    Age: {calculatedAge} yrs
+                  </span>
+                )}
+              </div>
               <input
-                type="number"
+                type="date"
                 required
-                min={18}
-                max={65}
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
+                max={new Date().toISOString().split('T')[0]}
+                value={dateOfBirth}
+                onChange={(e) => setDateOfBirth(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-red-500"
               />
             </div>

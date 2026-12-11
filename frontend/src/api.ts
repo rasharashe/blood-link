@@ -123,7 +123,7 @@ export const api = {
     blood_group: BloodGroup;
     phone: string;
     whatsapp?: string;
-    age: number;
+    date_of_birth: string;
     gender: GenderType;
     city_id: number;
     address_note: string;
@@ -143,7 +143,7 @@ export const api = {
       blood_group: BloodGroup;
       phone: string;
       whatsapp: string;
-      age: number;
+      date_of_birth: string;
       gender: GenderType;
       city_id: number;
       address_note: string;

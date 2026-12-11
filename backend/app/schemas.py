@@ -21,6 +21,20 @@ COMPATIBLE_DONORS: Dict[str, List[str]] = {
 }
 
 
+def compute_age(date_of_birth: str) -> int:
+    dob = date.fromisoformat(date_of_birth)
+    today = date.today()
+    return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+
+
+def validate_dob(value: str) -> str:
+    parsed = date.fromisoformat(value)
+    age = compute_age(parsed.isoformat())
+    if age < 18 or age > 65:
+        raise ValueError("Donor age calculated from Date of Birth must be between 18 and 65")
+    return parsed.isoformat()
+
+
 def compute_eligibility(last_donated_date: Optional[str], is_available: bool, cooldown_days: int = 90) -> dict:
     if not last_donated_date:
         return {
@@ -89,13 +103,18 @@ class DonorBase(BaseModel):
     blood_group: BloodGroup
     phone: str = Field(min_length=7, max_length=20)
     whatsapp: Optional[str] = Field(default=None, max_length=20)
-    age: int = Field(ge=18, le=65)
+    date_of_birth: str
     gender: GenderType = "Male"
     city_id: int
     address_note: str = Field(default="", max_length=200)
     last_donated_date: Optional[str] = None
     is_available: bool = True
     notes: str = Field(default="", max_length=300)
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def check_dob(cls, v: str) -> str:
+        return validate_dob(v)
 
     @field_validator("last_donated_date")
     @classmethod
@@ -117,13 +136,20 @@ class DonorUpdate(BaseModel):
     blood_group: Optional[BloodGroup] = None
     phone: Optional[str] = Field(default=None, min_length=7, max_length=20)
     whatsapp: Optional[str] = Field(default=None, max_length=20)
-    age: Optional[int] = Field(default=None, ge=18, le=65)
+    date_of_birth: Optional[str] = None
     gender: Optional[GenderType] = None
     city_id: Optional[int] = None
     address_note: Optional[str] = Field(default=None, max_length=200)
     last_donated_date: Optional[str] = None
     is_available: Optional[bool] = None
     notes: Optional[str] = Field(default=None, max_length=300)
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def check_dob(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        return validate_dob(v)
 
     @field_validator("last_donated_date")
     @classmethod
@@ -160,6 +186,7 @@ class DonorOut(BaseModel):
     blood_group: BloodGroup
     phone: str
     whatsapp: Optional[str]
+    date_of_birth: str
     age: int
     gender: GenderType
     city_id: int

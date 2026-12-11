@@ -197,19 +197,24 @@ def seed_demo_data(db_path: Path = DB_PATH) -> None:
         ]
 
         creator_id = user_ids["district_malappuram"]
-        for fname, bg, phone, age, gender, cname, addr, last_dt, avail, notes in sample_donors:
+        for idx, (fname, bg, phone, age, gender, cname, addr, last_dt, avail, notes) in enumerate(sample_donors, start=1):
+            dob_month = ((idx * 3) % 12) + 1
+            dob_day = ((idx * 5) % 27) + 1
+            dob_year = today.year - age - (1 if (dob_month, dob_day) > (today.month, today.day) else 0)
+            dob_str = date(dob_year, dob_month, dob_day).isoformat()
             conn.execute(
                 """
                 INSERT INTO donors (
-                    full_name, blood_group, phone, whatsapp, age, gender,
+                    full_name, blood_group, phone, whatsapp, date_of_birth, age, gender,
                     city_id, address_note, last_donated_date, is_available, notes, added_by
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fname,
                     bg,
                     phone,
                     phone,
+                    dob_str,
                     age,
                     gender,
                     city_ids[cname],

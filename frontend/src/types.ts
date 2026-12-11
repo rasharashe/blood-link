@@ -40,6 +40,7 @@ export interface Donor {
   blood_group: BloodGroup;
   phone: string;
   whatsapp: string | null;
+  date_of_birth: string;
   age: number;
   gender: GenderType;
   city_id: number;

@@ -1,3 +1,4 @@
+from datetime import date
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -89,6 +90,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 ),
                 phone TEXT NOT NULL,
                 whatsapp TEXT,
+                date_of_birth TEXT NOT NULL,
                 age INTEGER NOT NULL CHECK (age >= 18 AND age <= 65),
                 gender TEXT NOT NULL DEFAULT 'Male' CHECK (gender IN ('Male', 'Female', 'Other')),
                 city_id INTEGER NOT NULL REFERENCES cities(id) ON DELETE CASCADE,
@@ -106,3 +108,16 @@ def init_db(db_path: Path = DB_PATH) -> None:
             CREATE INDEX IF NOT EXISTS idx_users_role_scope ON users(role, district_id, mandalam_id, panchayat_id, city_id);
             """
         )
+
+        # Migrate existing donors table if created before date_of_birth existed
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(donors)").fetchall()}
+        if "date_of_birth" not in cols:
+            conn.execute("ALTER TABLE donors ADD COLUMN date_of_birth TEXT")
+            rows = conn.execute("SELECT id, age FROM donors WHERE date_of_birth IS NULL").fetchall()
+            this_year = date.today().year
+            for r in rows:
+                approx_year = this_year - int(r["age"] or 25)
+                conn.execute(
+                    "UPDATE donors SET date_of_birth = ? WHERE id = ?",
+                    (f"{approx_year}-01-01", r["id"]),
+                )

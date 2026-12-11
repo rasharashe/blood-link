@@ -39,6 +39,7 @@ from .schemas import (
     LoginResponse,
     MarkDonatedRequest,
     UserOut,
+    compute_age,
     compute_eligibility,
 )
 from .seed import seed_demo_data
@@ -72,13 +73,16 @@ def _donor_row_to_out(row: sqlite3.Row) -> DonorOut:
     elig = compute_eligibility(
         row["last_donated_date"], bool(row["is_available"]), DONATION_COOLDOWN_DAYS
     )
+    dob = row["date_of_birth"] or f"{date.today().year - int(row['age'])}-01-01"
+    calculated_age = compute_age(dob)
     return DonorOut(
         id=row["id"],
         full_name=row["full_name"],
         blood_group=row["blood_group"],
         phone=row["phone"],
         whatsapp=row["whatsapp"],
-        age=row["age"],
+        date_of_birth=dob,
+        age=calculated_age,
         gender=row["gender"],
         city_id=row["city_id"],
         city_name=row["city_name"],
@@ -379,19 +383,21 @@ def create_donor(
     verify_city_in_scope(conn, current_user, payload.city_id)
 
     whatsapp = (payload.whatsapp or "").strip() or payload.phone.strip()
+    computed_age = compute_age(payload.date_of_birth)
     cur = conn.execute(
         """
         INSERT INTO donors (
-            full_name, blood_group, phone, whatsapp, age, gender,
+            full_name, blood_group, phone, whatsapp, date_of_birth, age, gender,
             city_id, address_note, last_donated_date, is_available, notes, added_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             payload.full_name.strip(),
             payload.blood_group,
             payload.phone.strip(),
             whatsapp,
-            payload.age,
+            payload.date_of_birth,
+            computed_age,
             payload.gender,
             payload.city_id,
             payload.address_note.strip(),
@@ -431,7 +437,8 @@ def update_donor(
     whatsapp = data.get("whatsapp", existing["whatsapp"])
     if whatsapp is not None:
         whatsapp = whatsapp.strip() or phone
-    age = data.get("age", existing["age"])
+    date_of_birth = data.get("date_of_birth") or existing["date_of_birth"]
+    age = compute_age(date_of_birth) if date_of_birth else existing["age"]
     gender = data.get("gender", existing["gender"])
     address_note = data.get("address_note", existing["address_note"] or "").strip()
     last_donated_date = data.get("last_donated_date", existing["last_donated_date"])
@@ -441,7 +448,7 @@ def update_donor(
     conn.execute(
         """
         UPDATE donors SET
-            full_name = ?, blood_group = ?, phone = ?, whatsapp = ?, age = ?, gender = ?,
+            full_name = ?, blood_group = ?, phone = ?, whatsapp = ?, date_of_birth = ?, age = ?, gender = ?,
             city_id = ?, address_note = ?, last_donated_date = ?, is_available = ?, notes = ?,
             updated_at = datetime('now')
         WHERE id = ?
@@ -451,6 +458,7 @@ def update_donor(
             blood_group,
             phone,
             whatsapp,
+            date_of_birth,
             age,
             gender,
             new_city_id,

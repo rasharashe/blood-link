@@ -58,7 +58,7 @@ def test_city_coord_strict_scope_isolation(client: TestClient):
             "full_name": "Unauthorized Donor",
             "blood_group": "O+",
             "phone": "9999999999",
-            "age": 25,
+            "date_of_birth": "1999-05-14",
             "gender": "Male",
             "city_id": payyan_city_id,
         },
@@ -140,7 +140,7 @@ def test_donor_lifecycle_eligibility_and_compatible_filter(client: TestClient):
     city_org = client.get("/api/org/hierarchy", headers=city_headers).json()
     tirur_town_id = city_org["cities"][0]["id"]
 
-    # Create donor
+    # Create donor with date_of_birth and verify auto-calculated age
     created = client.post(
         "/api/donors",
         headers=city_headers,
@@ -148,7 +148,7 @@ def test_donor_lifecycle_eligibility_and_compatible_filter(client: TestClient):
             "full_name": "Test Donor",
             "blood_group": "O-",
             "phone": "9847555111",
-            "age": 27,
+            "date_of_birth": "1999-01-10",
             "gender": "Male",
             "city_id": tirur_town_id,
             "address_note": "Near Bus Stand",
@@ -157,8 +157,25 @@ def test_donor_lifecycle_eligibility_and_compatible_filter(client: TestClient):
     )
     assert created.status_code == 201
     donor = created.json()
+    assert donor["date_of_birth"] == "1999-01-10"
+    assert donor["age"] >= 26
     assert donor["can_donate_now"] is True
     assert donor["is_eligible"] is True
+
+    # Under-18 donor rejected
+    underage = client.post(
+        "/api/donors",
+        headers=city_headers,
+        json={
+            "full_name": "Minor Donor",
+            "blood_group": "O+",
+            "phone": "9847555112",
+            "date_of_birth": f"{date.today().year - 16}-01-01",
+            "gender": "Male",
+            "city_id": tirur_town_id,
+        },
+    )
+    assert underage.status_code == 422
 
     # Mark donated today -> enters 90-day cooldown
     donated = client.post(
@@ -193,27 +210,28 @@ def test_sample_templates_and_1000_donor_bulk_import(client: TestClient):
     city_headers = auth_header(client, "city_tirurtown")
     district_headers = auth_header(client, "district_malappuram")
 
-    # 1. Sample CSV & Excel templates download cleanly
+    # 1. Sample CSV & Excel templates download cleanly with date_of_birth
     csv_tpl = client.get("/api/donors/import-template?format=csv", headers=city_headers)
     assert csv_tpl.status_code == 200
-    assert b"full_name,blood_group,phone" in csv_tpl.content
+    assert b"full_name,blood_group,phone,date_of_birth" in csv_tpl.content
 
     xlsx_tpl = client.get("/api/donors/import-template?format=xlsx", headers=district_headers)
     assert xlsx_tpl.status_code == 200
     assert xlsx_tpl.content[:2] == b"PK"  # ZIP/XLSX magic bytes
 
-    # 2. Import 1,000 donors via Excel (.xlsx) as District Admin across cities
+    # 2. Import 1,000 donors via Excel (.xlsx) with date_of_birth as District Admin
     wb = Workbook()
     ws = wb.active
-    ws.append(["full_name", "blood_group", "phone", "age", "gender", "city", "is_available"])
+    ws.append(["full_name", "blood_group", "phone", "date_of_birth", "gender", "city", "is_available"])
     blood_groups = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"]
     cities = ["Tirur Town", "Payyanangadi", "Chembra", "Tanur Town"]
     for i in range(1000):
+        birth_year = 1975 + (i % 30)
         ws.append([
             f"Bulk Donor {i + 1}",
             blood_groups[i % len(blood_groups)],
             f"98470{i:05d}",
-            20 + (i % 40),
+            f"{birth_year:04d}-{(i % 12) + 1:02d}-{(i % 27) + 1:02d}",
             "Male" if i % 2 == 0 else "Female",
             cities[i % len(cities)],
             "Yes",
@@ -237,13 +255,13 @@ def test_sample_templates_and_1000_donor_bulk_import(client: TestClient):
     after_count = len(client.get("/api/donors", headers=district_headers).json())
     assert after_count == before_count + 1000
 
-    # 3. City coordinator CSV import enforces city scope & reports row errors
+    # 3. City coordinator CSV import enforces city scope, supports DOB + age fallback, & reports errors
     csv_payload = (
-        "full_name,blood_group,phone,age,city\n"
-        "Local Valid,O+,9847900001,25,Tirur Town\n"
-        "Blank City Uses Own Scope,A+,9847900002,28,\n"
-        "Outside City Blocked,B+,9847900003,30,Payyanangadi\n"
-        "Bad Age,O-,9847900004,15,Tirur Town\n"
+        "full_name,blood_group,phone,date_of_birth,age,city\n"
+        "Local Valid DOB,O+,9847900001,2000-04-12,,Tirur Town\n"
+        "Blank City Uses Own Scope,A+,9847900002,,28,\n"
+        "Outside City Blocked,B+,9847900003,1996-02-01,,Payyanangadi\n"
+        "Bad Age,O-,9847900004,2015-01-01,,Tirur Town\n"
     ).encode("utf-8")
 
     city_import = client.post(

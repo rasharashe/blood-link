@@ -9,7 +9,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from .auth import verify_city_in_scope
-from .schemas import BLOOD_GROUPS, UserOut
+from .schemas import BLOOD_GROUPS, UserOut, compute_age
 
 MAX_IMPORT_ROWS = 5000
 
@@ -17,7 +17,7 @@ TEMPLATE_COLUMNS = [
     "full_name",
     "blood_group",
     "phone",
-    "age",
+    "date_of_birth",
     "gender",
     "city",
     "panchayat",
@@ -42,6 +42,11 @@ HEADER_ALIASES = {
     "phone_number": "phone",
     "contact": "phone",
     "contact_number": "phone",
+    "date_of_birth": "date_of_birth",
+    "dob": "date_of_birth",
+    "birth_date": "date_of_birth",
+    "birthdate": "date_of_birth",
+    "birthday": "date_of_birth",
     "age": "age",
     "gender": "gender",
     "sex": "gender",
@@ -112,7 +117,7 @@ def _parse_date_value(val: object) -> Optional[str]:
         if parsed is None:
             raise ValueError(f"Invalid date '{s}' (use YYYY-MM-DD)")
     if parsed > date.today():
-        raise ValueError("Last donated date cannot be in the future")
+        raise ValueError("Date cannot be in the future")
     return parsed.isoformat()
 
 
@@ -206,9 +211,9 @@ def _sample_rows_for_user(scoped_cities: List[sqlite3.Row]) -> List[List[object]
     panch2 = c2["panchayat_name"] if c2 else panch1
 
     return [
-        ["Arjun Menon", "O+", "9847123456", 26, "Male", city1, panch1, "9847123456", "Near Bus Stand", "", "Yes", "Available evenings"],
-        ["Fathima N", "A+", "9847123457", 24, "Female", city2, panch2, "", "Main Road", "2025-08-15", "Yes", ""],
-        ["Rahul Krishnan", "B-", "9847123458", 32, "Male", city1, panch1, "9847123458", "Ward 5", "", "No", "Travelling this week"],
+        ["Arjun Menon", "O+", "9847123456", "2000-05-14", "Male", city1, panch1, "9847123456", "Near Bus Stand", "", "Yes", "Available evenings"],
+        ["Fathima N", "A+", "9847123457", "2002-09-21", "Female", city2, panch2, "", "Main Road", "2025-08-15", "Yes", ""],
+        ["Rahul Krishnan", "B-", "9847123458", "1994-03-08", "Male", city1, panch1, "9847123458", "Ward 5", "", "No", "Travelling this week"],
     ]
 
 
@@ -241,7 +246,7 @@ def generate_sample_xlsx(conn: sqlite3.Connection, user: UserOut) -> bytes:
     for row in _sample_rows_for_user(scoped_cities):
         ws.append(row)
 
-    widths = [20, 14, 15, 8, 10, 20, 22, 15, 22, 18, 13, 24]
+    widths = [20, 14, 15, 15, 10, 20, 22, 15, 22, 18, 13, 24]
     for idx, w in enumerate(widths, start=1):
         col_letter = ws.cell(row=1, column=idx).column_letter
         ws.column_dimensions[col_letter].width = w
@@ -258,7 +263,7 @@ def generate_sample_xlsx(conn: sqlite3.Connection, user: UserOut) -> bytes:
         ["full_name", "Required", "Donor's full name (min 2 chars)"],
         ["blood_group", "Required", "One of: A+, A-, B+, B-, AB+, AB-, O+, O-"],
         ["phone", "Required", "Phone number (7-20 digits)"],
-        ["age", "Required", "Number between 18 and 65"],
+        ["date_of_birth", "Required", "YYYY-MM-DD or DD-MM-YYYY (donor age must be 18-65; fallback: age column)"],
         ["gender", "Optional", "Male, Female, or Other (defaults to Male)"],
         ["city", "Required (or Default City)", "Exact City / Area name from your scope (see list below)"],
         ["panchayat", "Optional", "Helpful if two Panchayats share the same City name"],
@@ -391,15 +396,23 @@ def import_donors_from_file(
             if len(phone) < 7 or len(phone) > 20:
                 raise ValueError(f"Invalid phone '{phone or '(empty)'}'")
 
-            raw_age = _cell_to_str(data.get("age"))
-            if not raw_age:
-                raise ValueError("Missing 'age'")
-            try:
-                age = int(float(raw_age))
-            except ValueError:
-                raise ValueError(f"Invalid age '{raw_age}'")
-            if age < 18 or age > 65:
-                raise ValueError(f"Age {age} must be between 18 and 65")
+            raw_dob = data.get("date_of_birth")
+            dob_str = _parse_date_value(raw_dob)
+            if dob_str:
+                age = compute_age(dob_str)
+                if age < 18 or age > 65:
+                    raise ValueError(f"Calculated age {age} from date_of_birth '{dob_str}' must be between 18 and 65")
+            else:
+                raw_age = _cell_to_str(data.get("age"))
+                if not raw_age:
+                    raise ValueError("Missing 'date_of_birth' (YYYY-MM-DD)")
+                try:
+                    age = int(float(raw_age))
+                except ValueError:
+                    raise ValueError(f"Invalid age '{raw_age}'")
+                if age < 18 or age > 65:
+                    raise ValueError(f"Age {age} must be between 18 and 65")
+                dob_str = f"{date.today().year - age}-01-01"
 
             gender = _parse_gender(data.get("gender"))
             last_donated_date = _parse_date_value(data.get("last_donated_date"))
@@ -448,6 +461,7 @@ def import_donors_from_file(
                     raw_bg,
                     phone,
                     whatsapp[:20],
+                    dob_str,
                     age,
                     gender,
                     target_city_id,
@@ -465,9 +479,9 @@ def import_donors_from_file(
         conn.executemany(
             """
             INSERT INTO donors (
-                full_name, blood_group, phone, whatsapp, age, gender,
+                full_name, blood_group, phone, whatsapp, date_of_birth, age, gender,
                 city_id, address_note, last_donated_date, is_available, notes, added_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             to_insert,
         )
