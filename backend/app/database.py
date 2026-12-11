@@ -1,0 +1,108 @@
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+from .config import DB_PATH
+
+
+def get_connection(db_path: Path = DB_PATH) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+@contextmanager
+def db_session(db_path: Path = DB_PATH) -> Iterator[sqlite3.Connection]:
+    conn = get_connection(db_path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db(db_path: Path = DB_PATH) -> None:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with db_session(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS districts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS mandalams (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                district_id INTEGER NOT NULL REFERENCES districts(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(name, district_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS panchayats (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                unit_type TEXT NOT NULL DEFAULT 'Panchayat'
+                    CHECK (unit_type IN ('Panchayat', 'Municipality', 'Corporation')),
+                mandalam_id INTEGER NOT NULL REFERENCES mandalams(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(name, mandalam_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS cities (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                panchayat_id INTEGER NOT NULL REFERENCES panchayats(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(name, panchayat_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                full_name TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (
+                    role IN ('district_admin', 'mandalam_coord', 'panchayat_coord', 'city_coord')
+                ),
+                district_id INTEGER NOT NULL REFERENCES districts(id) ON DELETE CASCADE,
+                mandalam_id INTEGER REFERENCES mandalams(id) ON DELETE CASCADE,
+                panchayat_id INTEGER REFERENCES panchayats(id) ON DELETE CASCADE,
+                city_id INTEGER REFERENCES cities(id) ON DELETE CASCADE,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS donors (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                full_name TEXT NOT NULL,
+                blood_group TEXT NOT NULL CHECK (
+                    blood_group IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')
+                ),
+                phone TEXT NOT NULL,
+                whatsapp TEXT,
+                age INTEGER NOT NULL CHECK (age >= 18 AND age <= 65),
+                gender TEXT NOT NULL DEFAULT 'Male' CHECK (gender IN ('Male', 'Female', 'Other')),
+                city_id INTEGER NOT NULL REFERENCES cities(id) ON DELETE CASCADE,
+                address_note TEXT DEFAULT '',
+                last_donated_date TEXT,
+                is_available INTEGER NOT NULL DEFAULT 1,
+                notes TEXT DEFAULT '',
+                added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_donors_city_bg ON donors(city_id, blood_group);
+            CREATE INDEX IF NOT EXISTS idx_donors_available ON donors(is_available);
+            CREATE INDEX IF NOT EXISTS idx_users_role_scope ON users(role, district_id, mandalam_id, panchayat_id, city_id);
+            """
+        )

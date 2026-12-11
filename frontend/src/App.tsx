@@ -1,0 +1,587 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Building2,
+  Check,
+  Copy,
+  Droplets,
+  FileSpreadsheet,
+  KeyRound,
+  LogOut,
+  MapPin,
+  Plus,
+  Search,
+  Users,
+} from 'lucide-react';
+import { api, getStoredToken, setStoredToken } from './api';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { DonorCard } from './components/DonorCard';
+import { DonorModal } from './components/DonorModal';
+import { ImportDonorsModal } from './components/ImportDonorsModal';
+import { LoginView } from './components/LoginView';
+import { OrgAndTeamView } from './components/OrgAndTeamView';
+import {
+  BLOOD_GROUPS,
+  ROLE_LABELS,
+  type BloodGroup,
+  type Donor,
+  type DonorStats,
+  type OrgHierarchy,
+  type User,
+} from './types';
+
+export function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [activeTab, setActiveTab] = useState<'donors' | 'org'>('donors');
+
+  const [hierarchy, setHierarchy] = useState<OrgHierarchy | null>(null);
+  const [donors, setDonors] = useState<Donor[]>([]);
+  const [stats, setStats] = useState<DonorStats | null>(null);
+  const [loadingData, setLoadingData] = useState(false);
+
+  // Search & Filters
+  const [selectedBg, setSelectedBg] = useState<BloodGroup | ''>('');
+  const [includeCompatible, setIncludeCompatible] = useState(false);
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterMandalamId, setFilterMandalamId] = useState<number | ''>('');
+  const [filterPanchayatId, setFilterPanchayatId] = useState<number | ''>('');
+  const [filterCityId, setFilterCityId] = useState<number | ''>('');
+
+  // Modals & UI feedback
+  const [donorModalOpen, setDonorModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [editingDonor, setEditingDonor] = useState<Donor | null>(null);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [copiedToast, setCopiedToast] = useState(false);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) {
+      setAuthChecking(false);
+      return;
+    }
+    api
+      .me()
+      .then((u) => setUser(u))
+      .catch(() => setStoredToken(null))
+      .finally(() => setAuthChecking(false));
+  }, []);
+
+  const loadHierarchy = useCallback(async () => {
+    const h = await api.getHierarchy();
+    setHierarchy(h);
+  }, []);
+
+  const loadDonorsAndStats = useCallback(async () => {
+    if (!user) return;
+    setLoadingData(true);
+    setBannerError(null);
+    try {
+      const [donorList, statData] = await Promise.all([
+        api.listDonors({
+          blood_group: selectedBg,
+          include_compatible: includeCompatible && Boolean(selectedBg),
+          only_available: onlyAvailable,
+          q: searchQuery,
+          mandalam_id: filterMandalamId,
+          panchayat_id: filterPanchayatId,
+          city_id: filterCityId,
+        }),
+        api.donorStats({
+          mandalam_id: filterMandalamId,
+          panchayat_id: filterPanchayatId,
+          city_id: filterCityId,
+        }),
+      ]);
+      setDonors(donorList);
+      setStats(statData);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Failed to load donors');
+    } finally {
+      setLoadingData(false);
+    }
+  }, [
+    user,
+    selectedBg,
+    includeCompatible,
+    onlyAvailable,
+    searchQuery,
+    filterMandalamId,
+    filterPanchayatId,
+    filterCityId,
+  ]);
+
+  useEffect(() => {
+    if (!user) return;
+    loadHierarchy();
+  }, [user, loadHierarchy]);
+
+  useEffect(() => {
+    if (!user) return;
+    loadDonorsAndStats();
+  }, [user, loadDonorsAndStats]);
+
+  const handleLogout = () => {
+    setStoredToken(null);
+    setUser(null);
+    setHierarchy(null);
+    setDonors([]);
+    setStats(null);
+    setFilterMandalamId('');
+    setFilterPanchayatId('');
+    setFilterCityId('');
+    setSelectedBg('');
+    setSearchQuery('');
+    setActiveTab('donors');
+  };
+
+  const filteredPanchayats = useMemo(() => {
+    if (!hierarchy) return [];
+    return hierarchy.panchayats.filter(
+      (p) => !filterMandalamId || p.mandalam_id === filterMandalamId,
+    );
+  }, [hierarchy, filterMandalamId]);
+
+  const filteredCities = useMemo(() => {
+    if (!hierarchy) return [];
+    const allowedPanchayatIds = new Set(filteredPanchayats.map((p) => p.id));
+    return hierarchy.cities.filter((c) =>
+      filterPanchayatId ? c.panchayat_id === filterPanchayatId : allowedPanchayatIds.has(c.panchayat_id),
+    );
+  }, [hierarchy, filteredPanchayats, filterPanchayatId]);
+
+  const scopeBreadcrumb = useMemo(() => {
+    if (!user) return '';
+    const parts = [user.scope.district_name];
+    if (user.scope.mandalam_name) parts.push(user.scope.mandalam_name);
+    if (user.scope.panchayat_name) parts.push(user.scope.panchayat_name);
+    if (user.scope.city_name) parts.push(user.scope.city_name);
+    return parts.join(' → ');
+  }, [user]);
+
+  const handleCopyAvailableList = async () => {
+    const ready = donors.filter((d) => d.can_donate_now);
+    const list = ready.length > 0 ? ready : donors;
+    if (list.length === 0) return;
+
+    const lines = list.map(
+      (d, idx) =>
+        `${idx + 1}. ${d.full_name} [${d.blood_group}] - ${d.phone} (${d.city_name}, ${d.panchayat_name})`,
+    );
+    const header = `BloodLink Donors (${selectedBg || 'All Groups'}) - ${scopeBreadcrumb}`;
+    await navigator.clipboard.writeText(`${header}\n${lines.join('\n')}`);
+    setCopiedToast(true);
+    setTimeout(() => setCopiedToast(false), 2000);
+  };
+
+  const handleToggleAvailability = async (donor: Donor) => {
+    await api.toggleAvailability(donor.id, !donor.is_available);
+    await loadDonorsAndStats();
+  };
+
+  const handleMarkDonated = async (donor: Donor) => {
+    if (!window.confirm(`Mark ${donor.full_name} as donated today? This starts a 90-day cooldown.`)) {
+      return;
+    }
+    await api.markDonated(donor.id);
+    await loadDonorsAndStats();
+  };
+
+  const handleDeleteDonor = async (donor: Donor) => {
+    if (!window.confirm(`Remove ${donor.full_name} (${donor.blood_group}) from registry?`)) {
+      return;
+    }
+    await api.deleteDonor(donor.id);
+    await loadDonorsAndStats();
+    await loadHierarchy();
+  };
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 text-sm">
+        Loading BloodLink...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginView onSuccess={(loggedInUser) => setUser(loggedInUser)} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shadow-xs shadow-red-600/25">
+              <Droplets className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-bold text-slate-900 leading-none">BloodLink</h1>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-red-700 border border-red-200">
+                  {ROLE_LABELS[user.role]}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-1 flex items-center gap-1">
+                <MapPin className="w-3 h-3 text-red-500 shrink-0" />
+                <span>{scopeBreadcrumb}</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {user.role !== 'city_coord' && (
+              <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('donors')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeTab === 'donors'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  Donors
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('org')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeTab === 'org'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  Org & Team
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setPasswordModalOpen(true)}
+              title="Change Password"
+              className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign Out"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {bannerError && (
+          <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl px-4 py-3">
+            {bannerError}
+          </div>
+        )}
+
+        {activeTab === 'org' && hierarchy && user.role !== 'city_coord' ? (
+          <OrgAndTeamView
+            user={user}
+            hierarchy={hierarchy}
+            onRefresh={async () => {
+              await loadHierarchy();
+              await loadDonorsAndStats();
+            }}
+          />
+        ) : (
+          <>
+            {/* Summary Metrics */}
+            {stats && (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+                  <p className="text-xs font-medium text-slate-500">Total Donors in Scope</p>
+                  <p className="text-2xl font-bold text-slate-900 mt-1">{stats.total_donors}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-xs">
+                  <p className="text-xs font-medium text-emerald-700">Available & Eligible Now</p>
+                  <p className="text-2xl font-bold text-emerald-700 mt-1">{stats.available_now}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-xs">
+                  <p className="text-xs font-medium text-amber-700">In 90-Day Cooldown</p>
+                  <p className="text-2xl font-bold text-amber-700 mt-1">{stats.cooldown_count}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+                  <p className="text-xs font-medium text-slate-500">Temporarily Unavailable</p>
+                  <p className="text-2xl font-bold text-slate-700 mt-1">{stats.unavailable_count}</p>
+                </div>
+              </div>
+            )}
+
+            {/* Blood Group Quick Filter Strip */}
+            {stats && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Blood Group Availability (Tap to Filter)
+                  </h2>
+                  {selectedBg && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedBg('');
+                        setIncludeCompatible(false);
+                      }}
+                      className="text-xs font-semibold text-red-600 hover:underline cursor-pointer"
+                    >
+                      Show All Groups
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                  {BLOOD_GROUPS.map((bg) => {
+                    const count = stats.by_blood_group[bg];
+                    const active = selectedBg === bg;
+                    return (
+                      <button
+                        key={bg}
+                        type="button"
+                        onClick={() => setSelectedBg(active ? '' : bg)}
+                        className={`rounded-xl p-2.5 text-center border transition cursor-pointer ${
+                          active
+                            ? 'bg-red-600 text-white border-red-600 shadow-sm shadow-red-600/20'
+                            : 'bg-slate-50/70 hover:bg-rose-50/60 border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        <div className="text-sm font-bold">{bg}</div>
+                        <div
+                          className={`text-[11px] mt-0.5 ${
+                            active ? 'text-rose-100' : 'text-slate-500'
+                          }`}
+                        >
+                          {count.available_now}/{count.total} ready
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Search, Scoped Location Filters & Actions */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3.5">
+              <div className="flex flex-col lg:flex-row gap-3 justify-between">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search donor name, phone, or area landmark..."
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-red-500"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyAvailableList}
+                    disabled={donors.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    {copiedToast ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-600" />
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" />
+                        Copy List
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setImportModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                    Import Excel / CSV
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingDonor(null);
+                      setDonorModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs shadow-red-600/20 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Donor
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                {/* Scoped location dropdowns based on role */}
+                {user.role === 'district_admin' && hierarchy && (
+                  <select
+                    value={filterMandalamId}
+                    onChange={(e) => {
+                      const val = e.target.value ? Number(e.target.value) : '';
+                      setFilterMandalamId(val);
+                      setFilterPanchayatId('');
+                      setFilterCityId('');
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                  >
+                    <option value="">All Mandalams</option>
+                    {hierarchy.mandalams.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} Mandalam
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {(user.role === 'district_admin' || user.role === 'mandalam_coord') && hierarchy && (
+                  <select
+                    value={filterPanchayatId}
+                    onChange={(e) => {
+                      const val = e.target.value ? Number(e.target.value) : '';
+                      setFilterPanchayatId(val);
+                      setFilterCityId('');
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                  >
+                    <option value="">All Panchayats</option>
+                    {filteredPanchayats.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {user.role !== 'city_coord' && hierarchy && (
+                  <select
+                    value={filterCityId}
+                    onChange={(e) => setFilterCityId(e.target.value ? Number(e.target.value) : '')}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                  >
+                    <option value="">All Cities / Areas</option>
+                    {filteredCities.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {user.role === 'city_coord' && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-medium text-slate-600">
+                    <MapPin className="w-3.5 h-3.5 text-red-500" />
+                    Restricted to {user.scope.city_name}
+                  </span>
+                )}
+
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer ml-auto">
+                  <input
+                    type="checkbox"
+                    checked={onlyAvailable}
+                    onChange={(e) => setOnlyAvailable(e.target.checked)}
+                    className="w-4 h-4 accent-red-600 rounded"
+                  />
+                  Only Available Now
+                </label>
+
+                {selectedBg && (
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeCompatible}
+                      onChange={(e) => setIncludeCompatible(e.target.checked)}
+                      className="w-4 h-4 accent-red-600 rounded"
+                    />
+                    Include Compatible Groups
+                  </label>
+                )}
+              </div>
+            </div>
+
+            {/* Donor Cards Grid */}
+            {loadingData ? (
+              <div className="text-center py-12 text-sm text-slate-400">Loading donors...</div>
+            ) : donors.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
+                <Droplets className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-sm font-semibold text-slate-700">No matching donors found</p>
+                <p className="text-xs text-slate-400">
+                  Try clearing filters or register a new donor in your area.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {donors.map((donor) => (
+                  <DonorCard
+                    key={donor.id}
+                    donor={donor}
+                    onToggleAvailability={handleToggleAvailability}
+                    onMarkDonated={handleMarkDonated}
+                    onEdit={(d) => {
+                      setEditingDonor(d);
+                      setDonorModalOpen(true);
+                    }}
+                    onDelete={handleDeleteDonor}
+                  />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
+      {hierarchy && (
+        <>
+          <DonorModal
+            open={donorModalOpen}
+            user={user}
+            hierarchy={hierarchy}
+            editingDonor={editingDonor}
+            onClose={() => setDonorModalOpen(false)}
+            onSaved={async () => {
+              await loadDonorsAndStats();
+              await loadHierarchy();
+            }}
+          />
+          <ImportDonorsModal
+            open={importModalOpen}
+            user={user}
+            hierarchy={hierarchy}
+            onClose={() => setImportModalOpen(false)}
+            onImported={async () => {
+              await loadDonorsAndStats();
+              await loadHierarchy();
+            }}
+          />
+        </>
+      )}
+
+      <ChangePasswordModal
+        open={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+      />
+    </div>
+  );
+}
+
+export default App;

@@ -1,0 +1,17 @@
+{
+  "name": "BloodLink — Blood Donor Registry",
+  "short_name": "BloodLink",
+  "description": "Hierarchical Blood Donor Registry & Coordinator App",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#b91c1c",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

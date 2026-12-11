@@ -1,0 +1,271 @@
+import type {
+  BloodGroup,
+  Donor,
+  DonorStats,
+  GenderType,
+  ImportResult,
+  OrgHierarchy,
+  UnitType,
+  User,
+} from './types';
+
+const TOKEN_KEY = 'bloodlink_token';
+const API_URL_KEY = 'bloodlink_api_url';
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+export function getApiBaseUrl(): string {
+  const custom = localStorage.getItem(API_URL_KEY);
+  if (custom && custom.trim()) return custom.trim().replace(/\/+$/, '');
+  const envUrl = import.meta.env.VITE_API_BASE_URL as string | undefined;
+  if (envUrl && envUrl.trim()) return envUrl.trim().replace(/\/+$/, '');
+  return '';
+}
+
+export function setApiBaseUrl(url: string): void {
+  if (url.trim()) {
+    localStorage.setItem(API_URL_KEY, url.trim().replace(/\/+$/, ''));
+  } else {
+    localStorage.removeItem(API_URL_KEY);
+  }
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  const base = getApiBaseUrl();
+  const res = await fetch(`${base}${path}`, { ...options, headers });
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (typeof data.detail === 'string') {
+        message = data.detail;
+      } else if (Array.isArray(data.detail) && data.detail[0]?.msg) {
+        message = data.detail[0].msg;
+      }
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  login: (username: string, password: string) =>
+    request<{ access_token: string; user: User }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+
+  me: () => request<User>('/api/auth/me'),
+
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ message: string }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+
+  listDonors: (params: {
+    blood_group?: BloodGroup | '';
+    include_compatible?: boolean;
+    q?: string;
+    mandalam_id?: number | '';
+    panchayat_id?: number | '';
+    city_id?: number | '';
+    only_available?: boolean;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.blood_group) sp.set('blood_group', params.blood_group);
+    if (params.include_compatible) sp.set('include_compatible', 'true');
+    if (params.q?.trim()) sp.set('q', params.q.trim());
+    if (params.mandalam_id) sp.set('mandalam_id', String(params.mandalam_id));
+    if (params.panchayat_id) sp.set('panchayat_id', String(params.panchayat_id));
+    if (params.city_id) sp.set('city_id', String(params.city_id));
+    if (params.only_available) sp.set('only_available', 'true');
+    const qs = sp.toString();
+    return request<Donor[]>(`/api/donors${qs ? `?${qs}` : ''}`);
+  },
+
+  donorStats: (params: {
+    mandalam_id?: number | '';
+    panchayat_id?: number | '';
+    city_id?: number | '';
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.mandalam_id) sp.set('mandalam_id', String(params.mandalam_id));
+    if (params.panchayat_id) sp.set('panchayat_id', String(params.panchayat_id));
+    if (params.city_id) sp.set('city_id', String(params.city_id));
+    const qs = sp.toString();
+    return request<DonorStats>(`/api/donors/stats${qs ? `?${qs}` : ''}`);
+  },
+
+  createDonor: (payload: {
+    full_name: string;
+    blood_group: BloodGroup;
+    phone: string;
+    whatsapp?: string;
+    age: number;
+    gender: GenderType;
+    city_id: number;
+    address_note: string;
+    last_donated_date: string | null;
+    is_available: boolean;
+    notes: string;
+  }) =>
+    request<Donor>('/api/donors', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateDonor: (
+    id: number,
+    payload: Partial<{
+      full_name: string;
+      blood_group: BloodGroup;
+      phone: string;
+      whatsapp: string;
+      age: number;
+      gender: GenderType;
+      city_id: number;
+      address_note: string;
+      last_donated_date: string | null;
+      is_available: boolean;
+      notes: string;
+    }>,
+  ) =>
+    request<Donor>(`/api/donors/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  toggleAvailability: (id: number, is_available: boolean) =>
+    request<Donor>(`/api/donors/${id}/availability`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_available }),
+    }),
+
+  markDonated: (id: number, donated_date?: string) =>
+    request<Donor>(`/api/donors/${id}/mark-donated`, {
+      method: 'POST',
+      body: JSON.stringify({ donated_date: donated_date || null }),
+    }),
+
+  deleteDonor: (id: number) =>
+    request<{ message: string }>(`/api/donors/${id}`, {
+      method: 'DELETE',
+    }),
+
+  getHierarchy: () => request<OrgHierarchy>('/api/org/hierarchy'),
+
+  createMandalam: (name: string) =>
+    request<{ id: number; name: string; district_id: number }>('/api/org/mandalams', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+
+  createPanchayat: (name: string, unit_type: UnitType, mandalam_id: number) =>
+    request<{ id: number; name: string; unit_type: UnitType; mandalam_id: number }>(
+      '/api/org/panchayats',
+      {
+        method: 'POST',
+        body: JSON.stringify({ name, unit_type, mandalam_id }),
+      },
+    ),
+
+  createCity: (name: string, panchayat_id: number) =>
+    request<{ id: number; name: string; panchayat_id: number; donor_count: number }>(
+      '/api/org/cities',
+      {
+        method: 'POST',
+        body: JSON.stringify({ name, panchayat_id }),
+      },
+    ),
+
+  listCoordinators: () => request<User[]>('/api/coordinators'),
+
+  createCoordinator: (payload: {
+    full_name: string;
+    username: string;
+    phone: string;
+    password: string;
+    role: 'mandalam_coord' | 'panchayat_coord' | 'city_coord';
+    mandalam_id?: number;
+    panchayat_id?: number;
+    city_id?: number;
+  }) =>
+    request<User>('/api/coordinators', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateCoordinatorStatus: (id: number, is_active: boolean) =>
+    request<User>(`/api/coordinators/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_active }),
+    }),
+
+  downloadImportTemplate: async (format: 'xlsx' | 'csv') => {
+    const token = getStoredToken();
+    const base = getApiBaseUrl();
+    const res = await fetch(`${base}/api/donors/import-template?format=${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to download sample file (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bloodlink_donors_sample.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  importDonors: async (file: File, defaultCityId?: number | '') => {
+    const token = getStoredToken();
+    const base = getApiBaseUrl();
+    const formData = new FormData();
+    formData.append('file', file);
+    if (defaultCityId) {
+      formData.append('default_city_id', String(defaultCityId));
+    }
+    const res = await fetch(`${base}/api/donors/import`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    if (!res.ok) {
+      let message = `Import failed (${res.status})`;
+      try {
+        const data = await res.json();
+        if (typeof data.detail === 'string') message = data.detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(message);
+    }
+    return res.json() as Promise<ImportResult>;
+  },
+};
