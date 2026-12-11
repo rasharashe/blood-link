@@ -59,7 +59,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       if (typeof data.detail === 'string') {
         message = data.detail;
       } else if (Array.isArray(data.detail) && data.detail[0]?.msg) {
-        message = data.detail[0].msg;
+        const loc = Array.isArray(data.detail[0].loc)
+          ? data.detail[0].loc.filter((x: unknown) => x !== 'body').join('.')
+          : '';
+        message = loc ? `${loc}: ${data.detail[0].msg}` : data.detail[0].msg;
       }
     } catch {
       // ignore json parse error
