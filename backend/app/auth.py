@@ -14,6 +14,7 @@ from .schemas import UserOut, UserScopeInfo
 bearer_scheme = HTTPBearer(auto_error=False)
 
 ROLE_RANK = {
+    "super_admin": 5,
     "district_admin": 4,
     "mandalam_coord": 3,
     "panchayat_coord": 2,
@@ -36,32 +37,35 @@ def create_access_token(user_id: int, role: str) -> str:
 
 
 def row_to_user_out(conn: sqlite3.Connection, row: sqlite3.Row) -> UserOut:
-    scope_row = conn.execute(
-        """
-        SELECT
-            d.id AS district_id, d.name AS district_name,
-            m.id AS mandalam_id, m.name AS mandalam_name,
-            p.id AS panchayat_id, p.name AS panchayat_name,
-            c.id AS city_id, c.name AS city_name
-        FROM districts d
-        LEFT JOIN mandalams m ON m.id = ?
-        LEFT JOIN panchayats p ON p.id = ?
-        LEFT JOIN cities c ON c.id = ?
-        WHERE d.id = ?
-        """,
-        (row["mandalam_id"], row["panchayat_id"], row["city_id"], row["district_id"]),
-    ).fetchone()
+    if row["district_id"] is None:
+        scope = UserScopeInfo()
+    else:
+        scope_row = conn.execute(
+            """
+            SELECT
+                d.id AS district_id, d.name AS district_name,
+                m.id AS mandalam_id, m.name AS mandalam_name,
+                p.id AS panchayat_id, p.name AS panchayat_name,
+                c.id AS city_id, c.name AS city_name
+            FROM districts d
+            LEFT JOIN mandalams m ON m.id = ?
+            LEFT JOIN panchayats p ON p.id = ?
+            LEFT JOIN cities c ON c.id = ?
+            WHERE d.id = ?
+            """,
+            (row["mandalam_id"], row["panchayat_id"], row["city_id"], row["district_id"]),
+        ).fetchone()
 
-    scope = UserScopeInfo(
-        district_id=scope_row["district_id"],
-        district_name=scope_row["district_name"],
-        mandalam_id=scope_row["mandalam_id"],
-        mandalam_name=scope_row["mandalam_name"],
-        panchayat_id=scope_row["panchayat_id"],
-        panchayat_name=scope_row["panchayat_name"],
-        city_id=scope_row["city_id"],
-        city_name=scope_row["city_name"],
-    )
+        scope = UserScopeInfo(
+            district_id=scope_row["district_id"] if scope_row else None,
+            district_name=scope_row["district_name"] if scope_row else None,
+            mandalam_id=scope_row["mandalam_id"] if scope_row else None,
+            mandalam_name=scope_row["mandalam_name"] if scope_row else None,
+            panchayat_id=scope_row["panchayat_id"] if scope_row else None,
+            panchayat_name=scope_row["panchayat_name"] if scope_row else None,
+            city_id=scope_row["city_id"] if scope_row else None,
+            city_name=scope_row["city_name"] if scope_row else None,
+        )
     return UserOut(
         id=row["id"],
         username=row["username"],
@@ -133,6 +137,8 @@ def verify_city_in_scope(conn: sqlite3.Connection, user: UserOut, city_id: int) 
     if not city:
         raise HTTPException(status_code=404, detail="City/Area not found")
 
+    if user.role == "super_admin":
+        return city
     if user.role == "city_coord" and city["city_id"] != user.scope.city_id:
         raise HTTPException(status_code=403, detail="Access denied: outside your assigned City/Area")
     if user.role == "panchayat_coord" and city["panchayat_id"] != user.scope.panchayat_id:

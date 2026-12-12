@@ -6,19 +6,23 @@ import {
   Droplets,
   FileSpreadsheet,
   KeyRound,
+  LayoutGrid,
   LogOut,
   MapPin,
   Plus,
   Search,
+  Shield,
   Users,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { CitySnapshotModal } from './components/CitySnapshotModal';
 import { DonorCard } from './components/DonorCard';
 import { DonorModal } from './components/DonorModal';
 import { ImportDonorsModal } from './components/ImportDonorsModal';
+import { LocationsView } from './components/LocationsView';
 import { LoginView } from './components/LoginView';
-import { OrgAndTeamView } from './components/OrgAndTeamView';
+import { UsersView } from './components/UsersView';
 import {
   BLOOD_GROUPS,
   ROLE_LABELS,
@@ -32,7 +36,7 @@ import {
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
-  const [activeTab, setActiveTab] = useState<'donors' | 'org'>('donors');
+  const [activeTab, setActiveTab] = useState<'donors' | 'users' | 'locations'>('donors');
 
   const [hierarchy, setHierarchy] = useState<OrgHierarchy | null>(null);
   const [donors, setDonors] = useState<Donor[]>([]);
@@ -44,6 +48,7 @@ export function App() {
   const [includeCompatible, setIncludeCompatible] = useState(false);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterDistrictId, setFilterDistrictId] = useState<number | ''>('');
   const [filterMandalamId, setFilterMandalamId] = useState<number | ''>('');
   const [filterPanchayatId, setFilterPanchayatId] = useState<number | ''>('');
   const [filterCityId, setFilterCityId] = useState<number | ''>('');
@@ -51,6 +56,7 @@ export function App() {
   // Modals & UI feedback
   const [donorModalOpen, setDonorModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [citySnapshotOpen, setCitySnapshotOpen] = useState(false);
   const [editingDonor, setEditingDonor] = useState<Donor | null>(null);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [copiedToast, setCopiedToast] = useState(false);
@@ -85,11 +91,13 @@ export function App() {
           include_compatible: includeCompatible && Boolean(selectedBg),
           only_available: onlyAvailable,
           q: searchQuery,
+          district_id: filterDistrictId,
           mandalam_id: filterMandalamId,
           panchayat_id: filterPanchayatId,
           city_id: filterCityId,
         }),
         api.donorStats({
+          district_id: filterDistrictId,
           mandalam_id: filterMandalamId,
           panchayat_id: filterPanchayatId,
           city_id: filterCityId,
@@ -108,6 +116,7 @@ export function App() {
     includeCompatible,
     onlyAvailable,
     searchQuery,
+    filterDistrictId,
     filterMandalamId,
     filterPanchayatId,
     filterCityId,
@@ -129,6 +138,7 @@ export function App() {
     setHierarchy(null);
     setDonors([]);
     setStats(null);
+    setFilterDistrictId('');
     setFilterMandalamId('');
     setFilterPanchayatId('');
     setFilterCityId('');
@@ -137,12 +147,20 @@ export function App() {
     setActiveTab('donors');
   };
 
+  const filteredMandalams = useMemo(() => {
+    if (!hierarchy) return [];
+    return hierarchy.mandalams.filter(
+      (m) => !filterDistrictId || m.district_id === filterDistrictId,
+    );
+  }, [hierarchy, filterDistrictId]);
+
   const filteredPanchayats = useMemo(() => {
     if (!hierarchy) return [];
-    return hierarchy.panchayats.filter(
-      (p) => !filterMandalamId || p.mandalam_id === filterMandalamId,
+    const allowedMandalamIds = new Set(filteredMandalams.map((m) => m.id));
+    return hierarchy.panchayats.filter((p) =>
+      filterMandalamId ? p.mandalam_id === filterMandalamId : allowedMandalamIds.has(p.mandalam_id),
     );
-  }, [hierarchy, filterMandalamId]);
+  }, [hierarchy, filteredMandalams, filterMandalamId]);
 
   const filteredCities = useMemo(() => {
     if (!hierarchy) return [];
@@ -154,11 +172,14 @@ export function App() {
 
   const scopeBreadcrumb = useMemo(() => {
     if (!user) return '';
-    const parts = [user.scope.district_name];
+    if (user.role === 'super_admin') {
+      return 'All Districts (Super Admin)';
+    }
+    const parts = [user.scope.district_name].filter(Boolean) as string[];
     if (user.scope.mandalam_name) parts.push(user.scope.mandalam_name);
     if (user.scope.panchayat_name) parts.push(user.scope.panchayat_name);
     if (user.scope.city_name) parts.push(user.scope.city_name);
-    return parts.join(' → ');
+    return parts.join(' → ') || 'Global';
   }, [user]);
 
   const handleCopyAvailableList = async () => {
@@ -250,15 +271,27 @@ export function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('org')}
+                  onClick={() => setActiveTab('users')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    activeTab === 'org'
+                    activeTab === 'users'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  Users
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('locations')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeTab === 'locations'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <Building2 className="w-3.5 h-3.5" />
-                  Org & Team
+                  Locations
                 </button>
               </div>
             )}
@@ -291,8 +324,14 @@ export function App() {
           </div>
         )}
 
-        {activeTab === 'org' && hierarchy && user.role !== 'city_coord' ? (
-          <OrgAndTeamView
+        {activeTab === 'users' && hierarchy && user.role !== 'city_coord' ? (
+          <UsersView
+            user={user}
+            hierarchy={hierarchy}
+            onGoToLocations={() => setActiveTab('locations')}
+          />
+        ) : activeTab === 'locations' && hierarchy && user.role !== 'city_coord' ? (
+          <LocationsView
             user={user}
             hierarchy={hierarchy}
             onRefresh={async () => {
@@ -302,6 +341,32 @@ export function App() {
           />
         ) : (
           <>
+            {hierarchy && hierarchy.cities.length === 0 && user.role !== 'city_coord' && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-amber-900">
+                  <p className="font-bold">Initial Setup Needed</p>
+                  <p className="mt-0.5 text-amber-800">
+                    Start by adding District, Mandalam, Panchayat & Area units in Locations, then create admins & coordinators in Users.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('locations')}
+                    className="px-3.5 py-2 rounded-xl bg-amber-900 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Open Locations
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('users')}
+                    className="px-3.5 py-2 rounded-xl border border-amber-300 bg-white text-amber-900 text-xs font-semibold cursor-pointer"
+                  >
+                    Open Users
+                  </button>
+                </div>
+              </div>
+            )}
             {/* Summary Metrics */}
             {stats && (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -408,6 +473,17 @@ export function App() {
                     )}
                   </button>
 
+                  {user.role === 'super_admin' && hierarchy && (
+                    <button
+                      type="button"
+                      onClick={() => setCitySnapshotOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-red-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-red-700 cursor-pointer"
+                    >
+                      <LayoutGrid className="w-4 h-4" />
+                      Area Summary Card
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setImportModalOpen(true)}
@@ -433,7 +509,28 @@ export function App() {
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 {/* Scoped location dropdowns based on role */}
-                {user.role === 'district_admin' && hierarchy && (
+                {user.role === 'super_admin' && hierarchy && (
+                  <select
+                    value={filterDistrictId}
+                    onChange={(e) => {
+                      const val = e.target.value ? Number(e.target.value) : '';
+                      setFilterDistrictId(val);
+                      setFilterMandalamId('');
+                      setFilterPanchayatId('');
+                      setFilterCityId('');
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                  >
+                    <option value="">All Districts</option>
+                    {hierarchy.districts.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} District
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {(user.role === 'super_admin' || user.role === 'district_admin') && hierarchy && (
                   <select
                     value={filterMandalamId}
                     onChange={(e) => {
@@ -445,7 +542,7 @@ export function App() {
                     className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                   >
                     <option value="">All Mandalams</option>
-                    {hierarchy.mandalams.map((m) => (
+                    {filteredMandalams.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name} Mandalam
                       </option>
@@ -453,7 +550,10 @@ export function App() {
                   </select>
                 )}
 
-                {(user.role === 'district_admin' || user.role === 'mandalam_coord') && hierarchy && (
+                {(user.role === 'super_admin' ||
+                  user.role === 'district_admin' ||
+                  user.role === 'mandalam_coord') &&
+                  hierarchy && (
                   <select
                     value={filterPanchayatId}
                     onChange={(e) => {
@@ -478,7 +578,7 @@ export function App() {
                     onChange={(e) => setFilterCityId(e.target.value ? Number(e.target.value) : '')}
                     className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                   >
-                    <option value="">All Cities / Areas</option>
+                    <option value="">All Areas</option>
                     {filteredCities.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -573,6 +673,13 @@ export function App() {
               await loadHierarchy();
             }}
           />
+          {user.role === 'super_admin' && (
+            <CitySnapshotModal
+              open={citySnapshotOpen}
+              hierarchy={hierarchy}
+              onClose={() => setCitySnapshotOpen(false)}
+            />
+          )}
         </>
       )}
 

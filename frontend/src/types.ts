@@ -1,20 +1,27 @@
 export type BloodGroup = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-';
-export type RoleType = 'district_admin' | 'mandalam_coord' | 'panchayat_coord' | 'city_coord';
+export type RoleType =
+  | 'super_admin'
+  | 'district_admin'
+  | 'mandalam_coord'
+  | 'panchayat_coord'
+  | 'city_coord';
+export type ManageableRoleType = Exclude<RoleType, 'super_admin'>;
 export type GenderType = 'Male' | 'Female' | 'Other';
 export type UnitType = 'Panchayat' | 'Municipality' | 'Corporation';
 
 export const BLOOD_GROUPS: BloodGroup[] = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'];
 
 export const ROLE_LABELS: Record<RoleType, string> = {
+  super_admin: 'Super Admin',
   district_admin: 'District Admin',
   mandalam_coord: 'Mandalam Coordinator',
   panchayat_coord: 'Panchayat Coordinator',
-  city_coord: 'City / Area Coordinator',
+  city_coord: 'Area Coordinator',
 };
 
 export interface UserScopeInfo {
-  district_id: number;
-  district_name: string;
+  district_id: number | null;
+  district_name: string | null;
   mandalam_id: number | null;
   mandalam_name: string | null;
   panchayat_id: number | null;
@@ -74,7 +81,8 @@ export interface DonorStats {
 }
 
 export interface OrgHierarchy {
-  district: { id: number; name: string };
+  district: { id: number; name: string } | null;
+  districts: Array<{ id: number; name: string }>;
   mandalams: Array<{ id: number; name: string; district_id: number }>;
   panchayats: Array<{ id: number; name: string; unit_type: UnitType; mandalam_id: number }>;
   cities: Array<{ id: number; name: string; panchayat_id: number; donor_count: number }>;

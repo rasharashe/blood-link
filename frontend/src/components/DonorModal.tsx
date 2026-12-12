@@ -33,6 +33,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
   const [whatsapp, setWhatsapp] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('2000-01-01');
   const [gender, setGender] = useState<GenderType>('Male');
+  const [districtId, setDistrictId] = useState<number | ''>('');
   const [mandalamId, setMandalamId] = useState<number | ''>('');
   const [panchayatId, setPanchayatId] = useState<number | ''>('');
   const [cityId, setCityId] = useState<number | ''>('');
@@ -53,6 +54,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
       setWhatsapp(editingDonor.whatsapp || '');
       setDateOfBirth(editingDonor.date_of_birth || '2000-01-01');
       setGender(editingDonor.gender);
+      setDistrictId(editingDonor.district_id);
       setMandalamId(editingDonor.mandalam_id);
       setPanchayatId(editingDonor.panchayat_id);
       setCityId(editingDonor.city_id);
@@ -67,15 +69,20 @@ export const DonorModal: React.FC<DonorModalProps> = ({
       setWhatsapp('');
       setDateOfBirth('2000-01-01');
       setGender('Male');
-      const defaultMandalam = user.scope.mandalam_id ?? hierarchy.mandalams[0]?.id ?? '';
+      const defaultDistrict = user.scope.district_id ?? hierarchy.districts[0]?.id ?? '';
+      const defaultMandalam =
+        user.scope.mandalam_id ??
+        hierarchy.mandalams.find((m) => !defaultDistrict || m.district_id === defaultDistrict)?.id ??
+        '';
       const defaultPanchayat =
         user.scope.panchayat_id ??
-        hierarchy.panchayats.find((p) => p.mandalam_id === defaultMandalam)?.id ??
+        hierarchy.panchayats.find((p) => !defaultMandalam || p.mandalam_id === defaultMandalam)?.id ??
         '';
       const defaultCity =
         user.scope.city_id ??
-        hierarchy.cities.find((c) => c.panchayat_id === defaultPanchayat)?.id ??
+        hierarchy.cities.find((c) => !defaultPanchayat || c.panchayat_id === defaultPanchayat)?.id ??
         '';
+      setDistrictId(defaultDistrict);
       setMandalamId(defaultMandalam);
       setPanchayatId(defaultPanchayat);
       setCityId(defaultCity);
@@ -85,6 +92,11 @@ export const DonorModal: React.FC<DonorModalProps> = ({
       setNotes('');
     }
   }, [open, editingDonor, user, hierarchy]);
+
+  const filteredMandalams = useMemo(
+    () => hierarchy.mandalams.filter((m) => !districtId || m.district_id === districtId),
+    [hierarchy.mandalams, districtId],
+  );
 
   const filteredPanchayats = useMemo(
     () => hierarchy.panchayats.filter((p) => !mandalamId || p.mandalam_id === mandalamId),
@@ -114,7 +126,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cityId) {
-      setError('Please select a City / Area');
+      setError('Please select an Area');
       return;
     }
     if (calculatedAge === null || calculatedAge < 18 || calculatedAge > 65) {
@@ -201,11 +213,10 @@ export const DonorModal: React.FC<DonorModalProps> = ({
                 <label className="block text-xs font-semibold text-slate-600">Date of Birth *</label>
                 {calculatedAge !== null && (
                   <span
-                    className={`text-[11px] font-semibold ${
-                      calculatedAge >= 18 && calculatedAge <= 65
-                        ? 'text-emerald-700'
-                        : 'text-red-600'
-                    }`}
+                    className={`text-[11px] font-semibold ${calculatedAge >= 18 && calculatedAge <= 65
+                      ? 'text-emerald-700'
+                      : 'text-red-600'
+                      }`}
                   >
                     Age: {calculatedAge} yrs
                   </span>
@@ -273,19 +284,59 @@ export const DonorModal: React.FC<DonorModalProps> = ({
 
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Location ({hierarchy.district.name} District)
+              Location{hierarchy.district ? ` (${hierarchy.district.name} District)` : ''}
             </p>
             {user.role === 'city_coord' ? (
               <p className="text-sm font-medium text-slate-800">
                 {user.scope.mandalam_name} → {user.scope.panchayat_name} →{' '}
                 <span className="text-red-700 font-semibold">{user.scope.city_name}</span>
               </p>
+            ) : hierarchy.cities.length === 0 ? (
+              <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                No Areas exist yet. Add District → Mandalam → Panchayat → Area in the{' '}
+                <span className="font-semibold">Locations</span> tab before registering a donor.
+              </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div
+                className={`grid grid-cols-1 ${
+                  user.role === 'super_admin' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                } gap-2.5`}
+              >
+                {user.role === 'super_admin' && (
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      District
+                    </label>
+                    <select
+                      value={districtId}
+                      onChange={(e) => {
+                        const did = Number(e.target.value);
+                        setDistrictId(did);
+                        const firstM = hierarchy.mandalams.find((m) => m.district_id === did);
+                        setMandalamId(firstM?.id ?? '');
+                        const firstP = hierarchy.panchayats.find(
+                          (p) => p.mandalam_id === firstM?.id,
+                        );
+                        setPanchayatId(firstP?.id ?? '');
+                        const firstC = hierarchy.cities.find((c) => c.panchayat_id === firstP?.id);
+                        setCityId(firstC?.id ?? '');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                    >
+                      {hierarchy.districts.length === 0 && <option value="">No districts</option>}
+                      {hierarchy.districts.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-[11px] font-medium text-slate-500 mb-1">Mandalam</label>
                   <select
-                    disabled={user.role !== 'district_admin'}
+                    disabled={user.role !== 'super_admin' && user.role !== 'district_admin'}
                     value={mandalamId}
                     onChange={(e) => {
                       const mid = Number(e.target.value);
@@ -297,7 +348,8 @@ export const DonorModal: React.FC<DonorModalProps> = ({
                     }}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white disabled:bg-slate-100"
                   >
-                    {hierarchy.mandalams.map((m) => (
+                    {filteredMandalams.length === 0 && <option value="">No mandalams</option>}
+                    {filteredMandalams.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name}
                       </option>
@@ -318,6 +370,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
                     }}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white disabled:bg-slate-100"
                   >
+                    {filteredPanchayats.length === 0 && <option value="">No panchayats</option>}
                     {filteredPanchayats.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -327,14 +380,14 @@ export const DonorModal: React.FC<DonorModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-medium text-slate-500 mb-1">City / Area *</label>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Area *</label>
                   <select
                     required
                     value={cityId}
                     onChange={(e) => setCityId(Number(e.target.value))}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white"
                   >
-                    {filteredCities.length === 0 && <option value="">No cities</option>}
+                    {filteredCities.length === 0 && <option value="">No areas</option>}
                     {filteredCities.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -359,7 +412,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
             </div>
           </div>
 
-          <div>
+          {/* <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Coordinator Notes</label>
             <input
               type="text"
@@ -378,7 +431,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
               className="w-4 h-4 accent-red-600 rounded"
             />
             Donor is currently active and available for calls
-          </label>
+          </label> */}
 
           {error && (
             <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2">

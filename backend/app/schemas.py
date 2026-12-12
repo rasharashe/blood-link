@@ -1,10 +1,12 @@
 from datetime import date, timedelta
+import re
 from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 BLOOD_GROUPS = ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-")
 BloodGroup = Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
-RoleType = Literal["district_admin", "mandalam_coord", "panchayat_coord", "city_coord"]
+RoleType = Literal["super_admin", "district_admin", "mandalam_coord", "panchayat_coord", "city_coord"]
+ManageableRoleType = Literal["district_admin", "mandalam_coord", "panchayat_coord", "city_coord"]
 GenderType = Literal["Male", "Female", "Other"]
 UnitType = Literal["Panchayat", "Municipality", "Corporation"]
 
@@ -19,6 +21,15 @@ COMPATIBLE_DONORS: Dict[str, List[str]] = {
     "AB-": ["AB-", "A-", "B-", "O-"],
     "AB+": ["AB+", "AB-", "A+", "A-", "B+", "B-", "O+", "O-"],
 }
+
+
+def normalize_phone(raw_phone: str) -> str:
+    digits = re.sub(r"\D", "", raw_phone or "")
+    if len(digits) == 12 and digits.startswith("91"):
+        return digits[2:]
+    if len(digits) == 11 and digits.startswith("0"):
+        return digits[1:]
+    return digits
 
 
 def compute_age(date_of_birth: str) -> int:
@@ -71,8 +82,8 @@ class ChangePasswordRequest(BaseModel):
 
 
 class UserScopeInfo(BaseModel):
-    district_id: int
-    district_name: str
+    district_id: Optional[int] = None
+    district_name: Optional[str] = None
     mandalam_id: Optional[int] = None
     mandalam_name: Optional[str] = None
     panchayat_id: Optional[int] = None
@@ -111,6 +122,13 @@ class DonorBase(BaseModel):
     is_available: bool = True
     notes: str = Field(default="", max_length=300)
 
+    @field_validator("phone")
+    @classmethod
+    def validate_phone_digits(cls, v: str) -> str:
+        if len(normalize_phone(v)) < 7:
+            raise ValueError("Phone number must contain at least 7 digits")
+        return v.strip()
+
     @field_validator("date_of_birth")
     @classmethod
     def check_dob(cls, v: str) -> str:
@@ -143,6 +161,15 @@ class DonorUpdate(BaseModel):
     last_donated_date: Optional[str] = None
     is_available: Optional[bool] = None
     notes: Optional[str] = Field(default=None, max_length=300)
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone_digits(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        if len(normalize_phone(v)) < 7:
+            raise ValueError("Phone number must contain at least 7 digits")
+        return v.strip()
 
     @field_validator("date_of_birth")
     @classmethod
@@ -210,8 +237,13 @@ class DonorOut(BaseModel):
     updated_at: str
 
 
+class CreateDistrictRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+
+
 class CreateMandalamRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
+    district_id: Optional[int] = None
 
 
 class CreatePanchayatRequest(BaseModel):
@@ -230,10 +262,24 @@ class CreateCoordinatorRequest(BaseModel):
     username: str = Field(min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_.-]+$")
     phone: str = Field(min_length=7, max_length=20)
     password: str = Field(min_length=6, max_length=128)
-    role: Literal["mandalam_coord", "panchayat_coord", "city_coord"]
+    role: ManageableRoleType
+    district_id: Optional[int] = None
     mandalam_id: Optional[int] = None
     panchayat_id: Optional[int] = None
     city_id: Optional[int] = None
+
+
+class UpdateUserRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    username: Optional[str] = Field(default=None, min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_.-]+$")
+    phone: Optional[str] = Field(default=None, min_length=7, max_length=20)
+    password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+    role: Optional[ManageableRoleType] = None
+    district_id: Optional[int] = None
+    mandalam_id: Optional[int] = None
+    panchayat_id: Optional[int] = None
+    city_id: Optional[int] = None
+    is_active: Optional[bool] = None
 
 
 class CoordinatorStatusPatch(BaseModel):

@@ -7,34 +7,6 @@ interface LoginViewProps {
   onSuccess: (user: User) => void;
 }
 
-const DEMO_ACCOUNTS = [
-  {
-    username: 'district_malappuram',
-    label: 'District Admin',
-    scope: 'Malappuram District',
-  },
-  {
-    username: 'mandalam_tirur',
-    label: 'Mandalam Coordinator',
-    scope: 'Tirur Mandalam',
-  },
-  {
-    username: 'panchayat_tirur',
-    label: 'Panchayat Coordinator',
-    scope: 'Tirur Municipality',
-  },
-  {
-    username: 'city_tirurtown',
-    label: 'City Coordinator',
-    scope: 'Tirur Town',
-  },
-  {
-    username: 'city_payyanangadi',
-    label: 'City Coordinator',
-    scope: 'Payyanangadi',
-  },
-];
-
 export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -59,12 +31,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
     }
   };
 
-  const quickFill = (uname: string) => {
-    setUsername(uname);
-    setPassword('password123');
-    setError(null);
-  };
-
   return (
     <div className="min-h-screen bg-gradient-to-br from-rose-50 via-white to-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md space-y-5">
@@ -74,7 +40,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">BloodLink</h1>
           <p className="text-sm text-slate-500">
-            Authorized Coordinator Portal · District to City/Area Network
+            Authorized Admin &amp; Coordinator Portal
           </p>
         </div>
 
@@ -89,9 +55,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
                 <input
                   type="text"
                   required
+                  autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Enter coordinator username"
+                  placeholder="Enter your username"
                   className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
                 />
               </div>
@@ -106,9 +73,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
                 <input
                   type="password"
                   required
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
+                  placeholder="Enter your password"
                   className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
                 />
               </div>
@@ -130,10 +98,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
           </form>
 
           <div className="pt-3 border-t border-slate-100">
-            <div className="flex items-center justify-between mb-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
                 <ShieldCheck className="w-3.5 h-3.5 text-red-600" />
-                Demo Accounts (pw: password123)
+                Role-scoped access · Super Admin to Area Level
               </span>
               <button
                 type="button"
@@ -146,9 +114,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
             </div>
 
             {showServerConfig && (
-              <div className="mb-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="mt-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                  Backend Server URL (leave blank for web proxy; set e.g. http://10.0.2.2:8000 on Android)
+                  Backend Server URL (leave blank for web; set e.g. http://10.0.2.2:8000 on Android)
                 </label>
                 <input
                   type="text"
@@ -159,26 +127,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
                 />
               </div>
             )}
-
-            <div className="grid grid-cols-1 gap-1.5">
-              {DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.username}
-                  type="button"
-                  onClick={() => quickFill(acc.username)}
-                  className="flex items-center justify-between text-left px-3 py-2 rounded-xl border border-slate-200/80 hover:border-red-300 hover:bg-rose-50/50 transition text-xs cursor-pointer"
-                >
-                  <div>
-                    <span className="font-semibold text-slate-800">{acc.label}</span>
-                    <span className="text-slate-400 mx-1.5">·</span>
-                    <span className="text-slate-600">{acc.scope}</span>
-                  </div>
-                  <code className="text-[11px] text-red-700 bg-red-50 px-1.5 py-0.5 rounded">
-                    {acc.username}
-                  </code>
-                </button>
-              ))}
-            </div>
           </div>
         </div>
       </div>

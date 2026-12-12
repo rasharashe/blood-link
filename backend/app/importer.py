@@ -9,7 +9,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from .auth import verify_city_in_scope
-from .schemas import BLOOD_GROUPS, UserOut, compute_age
+from .schemas import BLOOD_GROUPS, UserOut, compute_age, normalize_phone
 
 MAX_IMPORT_ROWS = 5000
 
@@ -19,7 +19,7 @@ TEMPLATE_COLUMNS = [
     "phone",
     "date_of_birth",
     "gender",
-    "city",
+    "area",
     "panchayat",
     "whatsapp",
     "address_note",
@@ -146,6 +146,19 @@ def _parse_gender(val: object) -> str:
 
 
 def _get_scoped_cities(conn: sqlite3.Connection, user: UserOut) -> List[sqlite3.Row]:
+    if user.role == "super_admin":
+        return conn.execute(
+            """
+            SELECT c.id AS city_id, c.name AS city_name,
+                   p.id AS panchayat_id, p.name AS panchayat_name,
+                   m.name AS mandalam_name, d.name AS district_name
+            FROM cities c
+            JOIN panchayats p ON p.id = c.panchayat_id
+            JOIN mandalams m ON m.id = p.mandalam_id
+            JOIN districts d ON d.id = m.district_id
+            ORDER BY d.name, m.name, p.name, c.name
+            """
+        ).fetchall()
     if user.role == "city_coord":
         return conn.execute(
             """
@@ -251,8 +264,8 @@ def generate_sample_xlsx(conn: sqlite3.Connection, user: UserOut) -> bytes:
         col_letter = ws.cell(row=1, column=idx).column_letter
         ws.column_dimensions[col_letter].width = w
 
-    # Sheet 2: Instructions & Valid Cities in Scope
-    ws2 = wb.create_sheet("Instructions & Cities")
+    # Sheet 2: Instructions & Valid Areas in Scope
+    ws2 = wb.create_sheet("Instructions & Areas")
     ws2.append(["Column Name", "Required?", "Accepted Values / Notes"])
     for col_idx in range(1, 4):
         cell = ws2.cell(row=1, column=col_idx)
@@ -265,8 +278,8 @@ def generate_sample_xlsx(conn: sqlite3.Connection, user: UserOut) -> bytes:
         ["phone", "Required", "Phone number (7-20 digits)"],
         ["date_of_birth", "Required", "YYYY-MM-DD or DD-MM-YYYY (donor age must be 18-65; fallback: age column)"],
         ["gender", "Optional", "Male, Female, or Other (defaults to Male)"],
-        ["city", "Required (or Default City)", "Exact City / Area name from your scope (see list below)"],
-        ["panchayat", "Optional", "Helpful if two Panchayats share the same City name"],
+        ["area", "Required (or Default Area)", "Exact Area name from your scope (see list below; 'city' header also accepted)"],
+        ["panchayat", "Optional", "Helpful if two Panchayats share the same Area name"],
         ["whatsapp", "Optional", "Defaults to phone number if left blank"],
         ["address_note", "Optional", "Ward number or nearby landmark"],
         ["last_donated_date", "Optional", "YYYY-MM-DD or DD-MM-YYYY (must not be a future date)"],
@@ -277,7 +290,7 @@ def generate_sample_xlsx(conn: sqlite3.Connection, user: UserOut) -> bytes:
         ws2.append(item)
 
     ws2.append([])
-    ws2.append(["Valid Cities / Areas in Your Scope", "Panchayat / Municipality", "Mandalam"])
+    ws2.append(["Valid Areas in Your Scope", "Panchayat / Municipality", "Mandalam"])
     row_num = ws2.max_row
     for col_idx in range(1, 4):
         cell = ws2.cell(row=row_num, column=col_idx)
@@ -379,6 +392,12 @@ def import_donors_from_file(
         by_city_name.setdefault(cname, []).append(c)
         by_city_and_panchayat[(cname, pname)] = c
 
+    existing_phones = {
+        normalize_phone(r["phone"])
+        for r in conn.execute("SELECT phone FROM donors").fetchall()
+    }
+    seen_in_file = set()
+
     to_insert: List[tuple] = []
     errors: List[dict] = []
 
@@ -393,8 +412,14 @@ def import_donors_from_file(
                 raise ValueError(f"Invalid blood_group '{raw_bg or '(empty)'}'")
 
             phone = _cell_to_str(data.get("phone"))
-            if len(phone) < 7 or len(phone) > 20:
+            norm_phone = normalize_phone(phone)
+            if len(phone) < 7 or len(phone) > 20 or len(norm_phone) < 7:
                 raise ValueError(f"Invalid phone '{phone or '(empty)'}'")
+            if norm_phone in existing_phones:
+                raise ValueError(f"Duplicate mobile number '{phone}' (already registered)")
+            if norm_phone in seen_in_file:
+                raise ValueError(f"Duplicate mobile number '{phone}' (repeated in this file)")
+            seen_in_file.add(norm_phone)
 
             raw_dob = data.get("date_of_birth")
             dob_str = _parse_date_value(raw_dob)
@@ -427,29 +452,29 @@ def import_donors_from_file(
                     expected = (user.scope.city_name or "").strip().lower()
                     if cname_l != expected:
                         raise ValueError(
-                            f"City coordinators can only import donors into '{user.scope.city_name}'"
+                            f"Area coordinators can only import donors into '{user.scope.city_name}'"
                         )
                     target_city_id = user.scope.city_id
                 elif panchayat_name:
                     match = by_city_and_panchayat.get((cname_l, panchayat_name.lower()))
                     if not match:
                         raise ValueError(
-                            f"City '{city_name}' under '{panchayat_name}' not found in your scope"
+                            f"Area '{city_name}' under '{panchayat_name}' not found in your scope"
                         )
                     target_city_id = match["city_id"]
                 else:
                     matches = by_city_name.get(cname_l, [])
                     if not matches:
-                        raise ValueError(f"City '{city_name}' not found in your allowed scope")
+                        raise ValueError(f"Area '{city_name}' not found in your allowed scope")
                     if len(matches) > 1:
                         raise ValueError(
-                            f"City '{city_name}' exists in multiple Panchayats; add 'panchayat' column"
+                            f"Area '{city_name}' exists in multiple Panchayats; add 'panchayat' column"
                         )
                     target_city_id = matches[0]["city_id"]
             elif default_city_id is not None:
                 target_city_id = default_city_id
             else:
-                raise ValueError("Missing 'city' (or select a Default City before uploading)")
+                raise ValueError("Missing 'area' (or select a Default Area before uploading)")
 
             whatsapp = _cell_to_str(data.get("whatsapp")) or phone
             address_note = _cell_to_str(data.get("address_note"))[:200]
@@ -460,6 +485,7 @@ def import_donors_from_file(
                     full_name[:100],
                     raw_bg,
                     phone,
+                    norm_phone,
                     whatsapp[:20],
                     dob_str,
                     age,
@@ -479,9 +505,9 @@ def import_donors_from_file(
         conn.executemany(
             """
             INSERT INTO donors (
-                full_name, blood_group, phone, whatsapp, date_of_birth, age, gender,
+                full_name, blood_group, phone, phone_normalized, whatsapp, date_of_birth, age, gender,
                 city_id, address_note, last_donated_date, is_available, notes, added_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             to_insert,
         )

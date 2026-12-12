@@ -30,6 +30,7 @@ from .schemas import (
     CoordinatorStatusPatch,
     CreateCityRequest,
     CreateCoordinatorRequest,
+    CreateDistrictRequest,
     CreateMandalamRequest,
     CreatePanchayatRequest,
     DonorCreate,
@@ -38,18 +39,20 @@ from .schemas import (
     LoginRequest,
     LoginResponse,
     MarkDonatedRequest,
+    UpdateUserRequest,
     UserOut,
     compute_age,
     compute_eligibility,
+    normalize_phone,
 )
-from .seed import seed_demo_data
+from .bootstrap import bootstrap_super_admin
 from .importer import generate_sample_csv, generate_sample_xlsx, import_donors_from_file
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db(DB_PATH)
-    seed_demo_data(DB_PATH)
+    bootstrap_super_admin(DB_PATH)
     yield
 
 
@@ -124,12 +127,25 @@ DONOR_SELECT = """
 def _build_donor_scope_clause(
     conn: sqlite3.Connection,
     user: UserOut,
+    district_id: Optional[int] = None,
     mandalam_id: Optional[int] = None,
     panchayat_id: Optional[int] = None,
     city_id: Optional[int] = None,
 ):
-    clauses = ["d.id = ?"]
-    params: list = [user.scope.district_id]
+    if user.role == "super_admin":
+        clauses = ["1=1"]
+        params: list = []
+        if district_id is not None:
+            d_row = conn.execute("SELECT id FROM districts WHERE id = ?", (district_id,)).fetchone()
+            if not d_row:
+                raise HTTPException(404, "District not found")
+            clauses.append("d.id = ?")
+            params.append(district_id)
+    else:
+        if district_id is not None and district_id != user.scope.district_id:
+            raise HTTPException(403, "Access denied: outside your assigned District")
+        clauses = ["d.id = ?"]
+        params = [user.scope.district_id]
 
     if user.role == "city_coord":
         if mandalam_id is not None and mandalam_id != user.scope.mandalam_id:
@@ -161,24 +177,30 @@ def _build_donor_scope_clause(
         clauses.append("m.id = ?")
         params.append(user.scope.mandalam_id)
     elif mandalam_id is not None:
-        m_row = conn.execute(
-            "SELECT id FROM mandalams WHERE id = ? AND district_id = ?",
-            (mandalam_id, user.scope.district_id),
-        ).fetchone()
+        if user.role == "super_admin":
+            m_row = conn.execute("SELECT id FROM mandalams WHERE id = ?", (mandalam_id,)).fetchone()
+        else:
+            m_row = conn.execute(
+                "SELECT id FROM mandalams WHERE id = ? AND district_id = ?",
+                (mandalam_id, user.scope.district_id),
+            ).fetchone()
         if not m_row:
             raise HTTPException(403, "Access denied: Mandalam is outside your District")
         clauses.append("m.id = ?")
         params.append(mandalam_id)
 
     if panchayat_id is not None:
-        p_row = conn.execute(
-            """
-            SELECT p.id FROM panchayats p
-            JOIN mandalams m ON m.id = p.mandalam_id
-            WHERE p.id = ? AND m.district_id = ?
-            """,
-            (panchayat_id, user.scope.district_id),
-        ).fetchone()
+        if user.role == "super_admin":
+            p_row = conn.execute("SELECT id FROM panchayats WHERE id = ?", (panchayat_id,)).fetchone()
+        else:
+            p_row = conn.execute(
+                """
+                SELECT p.id FROM panchayats p
+                JOIN mandalams m ON m.id = p.mandalam_id
+                WHERE p.id = ? AND m.district_id = ?
+                """,
+                (panchayat_id, user.scope.district_id),
+            ).fetchone()
         if not p_row:
             raise HTTPException(403, "Access denied: Panchayat is outside your scope")
         if user.role == "mandalam_coord":
@@ -247,6 +269,7 @@ def list_donors(
     blood_group: Optional[BloodGroup] = None,
     include_compatible: bool = False,
     q: Optional[str] = Query(default=None, max_length=100),
+    district_id: Optional[int] = None,
     mandalam_id: Optional[int] = None,
     panchayat_id: Optional[int] = None,
     city_id: Optional[int] = None,
@@ -254,7 +277,9 @@ def list_donors(
     current_user: UserOut = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    clauses, params = _build_donor_scope_clause(conn, current_user, mandalam_id, panchayat_id, city_id)
+    clauses, params = _build_donor_scope_clause(
+        conn, current_user, district_id, mandalam_id, panchayat_id, city_id
+    )
 
     if blood_group:
         if include_compatible:
@@ -285,13 +310,16 @@ def list_donors(
 
 @app.get("/api/donors/stats")
 def donor_stats(
+    district_id: Optional[int] = None,
     mandalam_id: Optional[int] = None,
     panchayat_id: Optional[int] = None,
     city_id: Optional[int] = None,
     current_user: UserOut = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    clauses, params = _build_donor_scope_clause(conn, current_user, mandalam_id, panchayat_id, city_id)
+    clauses, params = _build_donor_scope_clause(
+        conn, current_user, district_id, mandalam_id, panchayat_id, city_id
+    )
     where_sql = " AND ".join(clauses)
     rows = conn.execute(f"{DONOR_SELECT} WHERE {where_sql}", params).fetchall()
     donors = [_donor_row_to_out(r) for r in rows]
@@ -314,9 +342,11 @@ def donor_stats(
     # Breakdown by next lower unit level for quick overview
     unit_breakdown = {}
     for d in donors:
-        if current_user.role == "district_admin" and mandalam_id is None and panchayat_id is None and city_id is None:
+        if current_user.role == "super_admin" and district_id is None and mandalam_id is None and panchayat_id is None and city_id is None:
+            key = d.district_name
+        elif current_user.role in ("super_admin", "district_admin") and mandalam_id is None and panchayat_id is None and city_id is None:
             key = d.mandalam_name
-        elif current_user.role in ("district_admin", "mandalam_coord") and panchayat_id is None and city_id is None:
+        elif current_user.role in ("super_admin", "district_admin", "mandalam_coord") and panchayat_id is None and city_id is None:
             key = d.panchayat_name
         else:
             key = d.city_name
@@ -382,31 +412,50 @@ def create_donor(
 ):
     verify_city_in_scope(conn, current_user, payload.city_id)
 
-    whatsapp = (payload.whatsapp or "").strip() or payload.phone.strip()
+    clean_phone = payload.phone.strip()
+    norm_phone = normalize_phone(clean_phone)
+    dup = conn.execute(
+        "SELECT id FROM donors WHERE phone_normalized = ? OR phone = ?",
+        (norm_phone, clean_phone),
+    ).fetchone()
+    if dup:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A donor with mobile number {clean_phone} is already registered",
+        )
+
+    whatsapp = (payload.whatsapp or "").strip() or clean_phone
     computed_age = compute_age(payload.date_of_birth)
-    cur = conn.execute(
-        """
-        INSERT INTO donors (
-            full_name, blood_group, phone, whatsapp, date_of_birth, age, gender,
-            city_id, address_note, last_donated_date, is_available, notes, added_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            payload.full_name.strip(),
-            payload.blood_group,
-            payload.phone.strip(),
-            whatsapp,
-            payload.date_of_birth,
-            computed_age,
-            payload.gender,
-            payload.city_id,
-            payload.address_note.strip(),
-            payload.last_donated_date,
-            1 if payload.is_available else 0,
-            payload.notes.strip(),
-            current_user.id,
-        ),
-    )
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO donors (
+                full_name, blood_group, phone, phone_normalized, whatsapp, date_of_birth, age, gender,
+                city_id, address_note, last_donated_date, is_available, notes, added_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.full_name.strip(),
+                payload.blood_group,
+                clean_phone,
+                norm_phone,
+                whatsapp,
+                payload.date_of_birth,
+                computed_age,
+                payload.gender,
+                payload.city_id,
+                payload.address_note.strip(),
+                payload.last_donated_date,
+                1 if payload.is_available else 0,
+                payload.notes.strip(),
+                current_user.id,
+            ),
+        )
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A donor with mobile number {clean_phone} is already registered",
+        )
     row = conn.execute(f"{DONOR_SELECT} WHERE dn.id = ?", (cur.lastrowid,)).fetchone()
     return _donor_row_to_out(row)
 
@@ -434,6 +483,17 @@ def update_donor(
     full_name = data.get("full_name", existing["full_name"]).strip()
     blood_group = data.get("blood_group", existing["blood_group"])
     phone = data.get("phone", existing["phone"]).strip()
+    norm_phone = normalize_phone(phone)
+    dup = conn.execute(
+        "SELECT id FROM donors WHERE (phone_normalized = ? OR phone = ?) AND id != ?",
+        (norm_phone, phone, donor_id),
+    ).fetchone()
+    if dup:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Another donor with mobile number {phone} is already registered",
+        )
+
     whatsapp = data.get("whatsapp", existing["whatsapp"])
     if whatsapp is not None:
         whatsapp = whatsapp.strip() or phone
@@ -445,30 +505,37 @@ def update_donor(
     is_available = int(data["is_available"]) if "is_available" in data else existing["is_available"]
     notes = data.get("notes", existing["notes"] or "").strip()
 
-    conn.execute(
-        """
-        UPDATE donors SET
-            full_name = ?, blood_group = ?, phone = ?, whatsapp = ?, date_of_birth = ?, age = ?, gender = ?,
-            city_id = ?, address_note = ?, last_donated_date = ?, is_available = ?, notes = ?,
-            updated_at = datetime('now')
-        WHERE id = ?
-        """,
-        (
-            full_name,
-            blood_group,
-            phone,
-            whatsapp,
-            date_of_birth,
-            age,
-            gender,
-            new_city_id,
-            address_note,
-            last_donated_date,
-            is_available,
-            notes,
-            donor_id,
-        ),
-    )
+    try:
+        conn.execute(
+            """
+            UPDATE donors SET
+                full_name = ?, blood_group = ?, phone = ?, phone_normalized = ?, whatsapp = ?, date_of_birth = ?, age = ?, gender = ?,
+                city_id = ?, address_note = ?, last_donated_date = ?, is_available = ?, notes = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (
+                full_name,
+                blood_group,
+                phone,
+                norm_phone,
+                whatsapp,
+                date_of_birth,
+                age,
+                gender,
+                new_city_id,
+                address_note,
+                last_donated_date,
+                is_available,
+                notes,
+                donor_id,
+            ),
+        )
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Another donor with mobile number {phone} is already registered",
+        )
     updated = conn.execute(f"{DONOR_SELECT} WHERE dn.id = ?", (donor_id,)).fetchone()
     return _donor_row_to_out(updated)
 
@@ -525,11 +592,27 @@ def get_org_hierarchy(
     current_user: UserOut = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    district = conn.execute(
-        "SELECT id, name FROM districts WHERE id = ?", (current_user.scope.district_id,)
-    ).fetchone()
-
-    if current_user.role == "district_admin":
+    if current_user.role == "super_admin":
+        districts = conn.execute("SELECT id, name FROM districts ORDER BY name").fetchall()
+        mandalams = conn.execute("SELECT id, name, district_id FROM mandalams ORDER BY name").fetchall()
+        panchayats = conn.execute(
+            "SELECT id, name, unit_type, mandalam_id FROM panchayats ORDER BY name"
+        ).fetchall()
+        cities = conn.execute(
+            """
+            SELECT c.id, c.name, c.panchayat_id, COUNT(dn.id) AS donor_count
+            FROM cities c
+            LEFT JOIN donors dn ON dn.city_id = c.id
+            GROUP BY c.id
+            ORDER BY c.name
+            """
+        ).fetchall()
+        district = districts[0] if districts else None
+    elif current_user.role == "district_admin":
+        districts = conn.execute(
+            "SELECT id, name FROM districts WHERE id = ?", (current_user.scope.district_id,)
+        ).fetchall()
+        district = districts[0] if districts else None
         mandalams = conn.execute(
             "SELECT id, name, district_id FROM mandalams WHERE district_id = ? ORDER BY name",
             (current_user.scope.district_id,),
@@ -559,6 +642,10 @@ def get_org_hierarchy(
             (current_user.scope.district_id,),
         ).fetchall()
     elif current_user.role == "mandalam_coord":
+        districts = conn.execute(
+            "SELECT id, name FROM districts WHERE id = ?", (current_user.scope.district_id,)
+        ).fetchall()
+        district = districts[0] if districts else None
         mandalams = conn.execute(
             "SELECT id, name, district_id FROM mandalams WHERE id = ?",
             (current_user.scope.mandalam_id,),
@@ -581,6 +668,10 @@ def get_org_hierarchy(
             (current_user.scope.mandalam_id,),
         ).fetchall()
     elif current_user.role == "panchayat_coord":
+        districts = conn.execute(
+            "SELECT id, name FROM districts WHERE id = ?", (current_user.scope.district_id,)
+        ).fetchall()
+        district = districts[0] if districts else None
         mandalams = conn.execute(
             "SELECT id, name, district_id FROM mandalams WHERE id = ?",
             (current_user.scope.mandalam_id,),
@@ -602,6 +693,10 @@ def get_org_hierarchy(
             (current_user.scope.panchayat_id,),
         ).fetchall()
     else:  # city_coord
+        districts = conn.execute(
+            "SELECT id, name FROM districts WHERE id = ?", (current_user.scope.district_id,)
+        ).fetchall()
+        district = districts[0] if districts else None
         mandalams = conn.execute(
             "SELECT id, name, district_id FROM mandalams WHERE id = ?",
             (current_user.scope.mandalam_id,),
@@ -623,11 +718,31 @@ def get_org_hierarchy(
         ).fetchall()
 
     return {
-        "district": dict(district),
+        "district": dict(district) if district else None,
+        "districts": [dict(r) for r in districts],
         "mandalams": [dict(r) for r in mandalams],
         "panchayats": [dict(r) for r in panchayats],
         "cities": [dict(r) for r in cities],
     }
+
+
+@app.post("/api/org/districts", status_code=status.HTTP_201_CREATED)
+def create_district(
+    payload: CreateDistrictRequest,
+    current_user: UserOut = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if current_user.role != "super_admin":
+        raise HTTPException(403, "Only Super Admin can create Districts")
+    try:
+        cur = conn.execute(
+            "INSERT INTO districts (name) VALUES (?)",
+            (payload.name.strip(),),
+        )
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "A District with that name already exists")
+    row = conn.execute("SELECT id, name FROM districts WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
 
 
 @app.post("/api/org/mandalams", status_code=status.HTTP_201_CREATED)
@@ -636,12 +751,25 @@ def create_mandalam(
     current_user: UserOut = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    if current_user.role != "district_admin":
-        raise HTTPException(403, "Only District Admins can create Mandalams")
+    if current_user.role not in ("super_admin", "district_admin"):
+        raise HTTPException(403, "Only Super Admin or District Admins can create Mandalams")
+
+    if current_user.role == "super_admin":
+        if not payload.district_id:
+            raise HTTPException(400, "district_id is required")
+        d_row = conn.execute("SELECT id FROM districts WHERE id = ?", (payload.district_id,)).fetchone()
+        if not d_row:
+            raise HTTPException(404, "District not found")
+        target_district_id = payload.district_id
+    else:
+        if payload.district_id and payload.district_id != current_user.scope.district_id:
+            raise HTTPException(403, "Cannot create Mandalam outside your District")
+        target_district_id = current_user.scope.district_id
+
     try:
         cur = conn.execute(
             "INSERT INTO mandalams (name, district_id) VALUES (?, ?)",
-            (payload.name.strip(), current_user.scope.district_id),
+            (payload.name.strip(), target_district_id),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(409, "A Mandalam with that name already exists in this District")
@@ -655,16 +783,20 @@ def create_panchayat(
     current_user: UserOut = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    if current_user.role not in ("district_admin", "mandalam_coord"):
-        raise HTTPException(403, "Only District Admins or Mandalam Coordinators can create Panchayats")
+    if current_user.role not in ("super_admin", "district_admin", "mandalam_coord"):
+        raise HTTPException(403, "Only Super Admin, District Admins, or Mandalam Coordinators can create Panchayats")
     if current_user.role == "mandalam_coord" and payload.mandalam_id != current_user.scope.mandalam_id:
         raise HTTPException(403, "Cannot create Panchayat outside your assigned Mandalam")
-    m_row = conn.execute(
-        "SELECT id FROM mandalams WHERE id = ? AND district_id = ?",
-        (payload.mandalam_id, current_user.scope.district_id),
-    ).fetchone()
+
+    if current_user.role == "super_admin":
+        m_row = conn.execute("SELECT id FROM mandalams WHERE id = ?", (payload.mandalam_id,)).fetchone()
+    else:
+        m_row = conn.execute(
+            "SELECT id FROM mandalams WHERE id = ? AND district_id = ?",
+            (payload.mandalam_id, current_user.scope.district_id),
+        ).fetchone()
     if not m_row:
-        raise HTTPException(404, "Mandalam not found in your District")
+        raise HTTPException(404, "Mandalam not found in your scope")
 
     try:
         cur = conn.execute(
@@ -697,7 +829,9 @@ def create_city(
         """,
         (payload.panchayat_id,),
     ).fetchone()
-    if not p_row or p_row["district_id"] != current_user.scope.district_id:
+    if not p_row:
+        raise HTTPException(404, "Panchayat not found")
+    if current_user.role != "super_admin" and p_row["district_id"] != current_user.scope.district_id:
         raise HTTPException(404, "Panchayat not found in your District")
     if current_user.role == "mandalam_coord" and p_row["mandalam_id"] != current_user.scope.mandalam_id:
         raise HTTPException(403, "Cannot create City/Area outside your assigned Mandalam")
@@ -717,73 +851,52 @@ def create_city(
     return dict(row)
 
 
-# ---------------- COORDINATORS ----------------
+# ---------------- USER & COORDINATOR MANAGEMENT ----------------
 
 
-@app.get("/api/coordinators", response_model=List[UserOut])
-def list_coordinators(
-    current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+def _resolve_target_user_scope(
+    conn: sqlite3.Connection,
+    current_user: UserOut,
+    role: str,
+    district_id: Optional[int],
+    mandalam_id: Optional[int],
+    panchayat_id: Optional[int],
+    city_id: Optional[int],
 ):
-    if current_user.role == "city_coord":
-        raise HTTPException(403, "City coordinators cannot manage coordinator accounts")
+    if ROLE_RANK[role] >= ROLE_RANK[current_user.role]:
+        raise HTTPException(403, "You can only assign roles strictly below your own tier")
 
-    if current_user.role == "panchayat_coord":
-        rows = conn.execute(
-            "SELECT * FROM users WHERE panchayat_id = ? AND role = 'city_coord' ORDER BY created_at DESC",
-            (current_user.scope.panchayat_id,),
-        ).fetchall()
-    elif current_user.role == "mandalam_coord":
-        rows = conn.execute(
-            """
-            SELECT * FROM users
-            WHERE mandalam_id = ? AND role IN ('panchayat_coord', 'city_coord')
-            ORDER BY created_at DESC
-            """,
-            (current_user.scope.mandalam_id,),
-        ).fetchall()
-    else:  # district_admin
-        rows = conn.execute(
-            """
-            SELECT * FROM users
-            WHERE district_id = ? AND role IN ('mandalam_coord', 'panchayat_coord', 'city_coord')
-            ORDER BY created_at DESC
-            """,
-            (current_user.scope.district_id,),
-        ).fetchall()
+    resolved_district_id = current_user.scope.district_id
+    resolved_mandalam_id = None
+    resolved_panchayat_id = None
+    resolved_city_id = None
 
-    return [row_to_user_out(conn, r) for r in rows]
+    if role == "district_admin":
+        target_d = district_id if current_user.role == "super_admin" else current_user.scope.district_id
+        if not target_d:
+            raise HTTPException(400, "district_id is required for a District Admin")
+        d = conn.execute("SELECT id FROM districts WHERE id = ?", (target_d,)).fetchone()
+        if not d:
+            raise HTTPException(404, "District not found")
+        resolved_district_id = d["id"]
 
-
-@app.post("/api/coordinators", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def create_coordinator(
-    payload: CreateCoordinatorRequest,
-    current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
-):
-    if current_user.role == "city_coord":
-        raise HTTPException(403, "City coordinators cannot create coordinator accounts")
-    if ROLE_RANK[payload.role] >= ROLE_RANK[current_user.role]:
-        raise HTTPException(403, "You can only create coordinators strictly below your own tier")
-
-    district_id = current_user.scope.district_id
-    mandalam_id = None
-    panchayat_id = None
-    city_id = None
-
-    if payload.role == "mandalam_coord":
-        if not payload.mandalam_id:
+    elif role == "mandalam_coord":
+        if not mandalam_id:
             raise HTTPException(400, "mandalam_id is required for a Mandalam Coordinator")
-        m = conn.execute(
-            "SELECT id FROM mandalams WHERE id = ? AND district_id = ?",
-            (payload.mandalam_id, district_id),
-        ).fetchone()
+        if current_user.role == "super_admin":
+            m = conn.execute("SELECT id, district_id FROM mandalams WHERE id = ?", (mandalam_id,)).fetchone()
+        else:
+            m = conn.execute(
+                "SELECT id, district_id FROM mandalams WHERE id = ? AND district_id = ?",
+                (mandalam_id, current_user.scope.district_id),
+            ).fetchone()
         if not m:
-            raise HTTPException(404, "Mandalam not found in your District")
-        mandalam_id = m["id"]
+            raise HTTPException(404, "Mandalam not found in your scope")
+        resolved_district_id = m["district_id"]
+        resolved_mandalam_id = m["id"]
 
-    elif payload.role == "panchayat_coord":
-        if not payload.panchayat_id:
+    elif role == "panchayat_coord":
+        if not panchayat_id:
             raise HTTPException(400, "panchayat_id is required for a Panchayat Coordinator")
         p = conn.execute(
             """
@@ -792,22 +905,119 @@ def create_coordinator(
             JOIN mandalams m ON m.id = p.mandalam_id
             WHERE p.id = ?
             """,
-            (payload.panchayat_id,),
+            (panchayat_id,),
         ).fetchone()
-        if not p or p["district_id"] != district_id:
-            raise HTTPException(404, "Panchayat not found in your District")
+        if not p:
+            raise HTTPException(404, "Panchayat not found")
+        if current_user.role != "super_admin" and p["district_id"] != current_user.scope.district_id:
+            raise HTTPException(403, "Panchayat is outside your District")
         if current_user.role == "mandalam_coord" and p["mandalam_id"] != current_user.scope.mandalam_id:
-            raise HTTPException(403, "Cannot assign coordinator outside your Mandalam")
-        mandalam_id = p["mandalam_id"]
-        panchayat_id = p["id"]
+            raise HTTPException(403, "Cannot assign user outside your Mandalam")
+        resolved_district_id = p["district_id"]
+        resolved_mandalam_id = p["mandalam_id"]
+        resolved_panchayat_id = p["id"]
 
-    elif payload.role == "city_coord":
-        if not payload.city_id:
+    elif role == "city_coord":
+        if not city_id:
             raise HTTPException(400, "city_id is required for a City/Area Coordinator")
-        city_info = verify_city_in_scope(conn, current_user, payload.city_id)
-        mandalam_id = city_info["mandalam_id"]
-        panchayat_id = city_info["panchayat_id"]
-        city_id = city_info["city_id"]
+        city_info = verify_city_in_scope(conn, current_user, city_id)
+        resolved_district_id = city_info["district_id"]
+        resolved_mandalam_id = city_info["mandalam_id"]
+        resolved_panchayat_id = city_info["panchayat_id"]
+        resolved_city_id = city_info["city_id"]
+
+    return resolved_district_id, resolved_mandalam_id, resolved_panchayat_id, resolved_city_id
+
+
+def _verify_target_user_manageable(
+    conn: sqlite3.Connection, current_user: UserOut, user_id: int
+) -> sqlite3.Row:
+    if current_user.role == "city_coord":
+        raise HTTPException(403, "City coordinators cannot manage user accounts")
+
+    target = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not target:
+        raise HTTPException(404, "User not found")
+    if ROLE_RANK[target["role"]] >= ROLE_RANK[current_user.role]:
+        raise HTTPException(403, "Cannot modify a user at or above your tier")
+    if current_user.role != "super_admin" and target["district_id"] != current_user.scope.district_id:
+        raise HTTPException(403, "Access denied: outside your District")
+    if current_user.role == "mandalam_coord" and target["mandalam_id"] != current_user.scope.mandalam_id:
+        raise HTTPException(403, "Access denied: outside your Mandalam")
+    if current_user.role == "panchayat_coord" and target["panchayat_id"] != current_user.scope.panchayat_id:
+        raise HTTPException(403, "Access denied: outside your Panchayat")
+    return target
+
+
+@app.get("/api/users", response_model=List[UserOut])
+@app.get("/api/coordinators", response_model=List[UserOut])
+def list_users(
+    q: Optional[str] = Query(default=None, max_length=100),
+    role: Optional[str] = None,
+    district_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    current_user: UserOut = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if current_user.role == "city_coord":
+        raise HTTPException(403, "City coordinators cannot manage user accounts")
+
+    clauses = []
+    params: list = []
+
+    if current_user.role == "super_admin":
+        clauses.append("role != 'super_admin'")
+        if district_id is not None:
+            clauses.append("district_id = ?")
+            params.append(district_id)
+    elif current_user.role == "district_admin":
+        clauses.append("district_id = ? AND role IN ('mandalam_coord', 'panchayat_coord', 'city_coord')")
+        params.append(current_user.scope.district_id)
+    elif current_user.role == "mandalam_coord":
+        clauses.append("mandalam_id = ? AND role IN ('panchayat_coord', 'city_coord')")
+        params.append(current_user.scope.mandalam_id)
+    else:  # panchayat_coord
+        clauses.append("panchayat_id = ? AND role = 'city_coord'")
+        params.append(current_user.scope.panchayat_id)
+
+    if role:
+        clauses.append("role = ?")
+        params.append(role)
+    if is_active is not None:
+        clauses.append("is_active = ?")
+        params.append(1 if is_active else 0)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        clauses.append("(full_name LIKE ? OR username LIKE ? OR phone LIKE ?)")
+        params.extend([like, like, like])
+
+    where_sql = " AND ".join(clauses) if clauses else "1=1"
+    rows = conn.execute(
+        f"SELECT * FROM users WHERE {where_sql} ORDER BY created_at DESC, id DESC",
+        params,
+    ).fetchall()
+    return [row_to_user_out(conn, r) for r in rows]
+
+
+@app.post("/api/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@app.post("/api/coordinators", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+def create_user(
+    payload: CreateCoordinatorRequest,
+    current_user: UserOut = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if current_user.role == "city_coord":
+        raise HTTPException(403, "City coordinators cannot create user accounts")
+
+    district_id, mandalam_id, panchayat_id, city_id = _resolve_target_user_scope(
+        conn,
+        current_user,
+        payload.role,
+        payload.district_id,
+        payload.mandalam_id,
+        payload.panchayat_id,
+        payload.city_id,
+    )
 
     username = payload.username.strip().lower()
     try:
@@ -838,33 +1048,90 @@ def create_coordinator(
     return row_to_user_out(conn, row)
 
 
-@app.patch("/api/coordinators/{coord_id}/status", response_model=UserOut)
-def update_coordinator_status(
-    coord_id: int,
+@app.put("/api/users/{user_id}", response_model=UserOut)
+@app.put("/api/coordinators/{user_id}", response_model=UserOut)
+def update_user(
+    user_id: int,
+    payload: UpdateUserRequest,
+    current_user: UserOut = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    existing = _verify_target_user_manageable(conn, current_user, user_id)
+    data = payload.model_dump(exclude_unset=True)
+
+    new_role = data.get("role", existing["role"])
+    scope_changed = any(
+        k in data for k in ("role", "district_id", "mandalam_id", "panchayat_id", "city_id")
+    )
+    if scope_changed:
+        district_id, mandalam_id, panchayat_id, city_id = _resolve_target_user_scope(
+            conn,
+            current_user,
+            new_role,
+            data.get("district_id", existing["district_id"]),
+            data.get("mandalam_id", existing["mandalam_id"]),
+            data.get("panchayat_id", existing["panchayat_id"]),
+            data.get("city_id", existing["city_id"]),
+        )
+    else:
+        district_id = existing["district_id"]
+        mandalam_id = existing["mandalam_id"]
+        panchayat_id = existing["panchayat_id"]
+        city_id = existing["city_id"]
+
+    username = data.get("username", existing["username"]).strip().lower()
+    full_name = data.get("full_name", existing["full_name"]).strip()
+    phone = data.get("phone", existing["phone"]).strip()
+    is_active = int(data["is_active"]) if "is_active" in data else existing["is_active"]
+    password_hash = (
+        hash_password(data["password"])
+        if data.get("password")
+        else existing["password_hash"]
+    )
+
+    try:
+        conn.execute(
+            """
+            UPDATE users SET
+                username = ?, full_name = ?, phone = ?, password_hash = ?, role = ?,
+                district_id = ?, mandalam_id = ?, panchayat_id = ?, city_id = ?, is_active = ?
+            WHERE id = ?
+            """,
+            (
+                username,
+                full_name,
+                phone,
+                password_hash,
+                new_role,
+                district_id,
+                mandalam_id,
+                panchayat_id,
+                city_id,
+                is_active,
+                user_id,
+            ),
+        )
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "Username already exists")
+
+    updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return row_to_user_out(conn, updated)
+
+
+@app.patch("/api/users/{user_id}/status", response_model=UserOut)
+@app.patch("/api/coordinators/{user_id}/status", response_model=UserOut)
+def update_user_status(
+    user_id: int,
     payload: CoordinatorStatusPatch,
     current_user: UserOut = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    if current_user.role == "city_coord":
-        raise HTTPException(403, "City coordinators cannot manage coordinator accounts")
-
-    target = conn.execute("SELECT * FROM users WHERE id = ?", (coord_id,)).fetchone()
-    if not target:
-        raise HTTPException(404, "Coordinator not found")
-    if ROLE_RANK[target["role"]] >= ROLE_RANK[current_user.role]:
-        raise HTTPException(403, "Cannot modify a coordinator at or above your tier")
-    if target["district_id"] != current_user.scope.district_id:
-        raise HTTPException(403, "Access denied: outside your District")
-    if current_user.role == "mandalam_coord" and target["mandalam_id"] != current_user.scope.mandalam_id:
-        raise HTTPException(403, "Access denied: outside your Mandalam")
-    if current_user.role == "panchayat_coord" and target["panchayat_id"] != current_user.scope.panchayat_id:
-        raise HTTPException(403, "Access denied: outside your Panchayat")
-
+    _verify_target_user_manageable(conn, current_user, user_id)
     conn.execute(
         "UPDATE users SET is_active = ? WHERE id = ?",
-        (1 if payload.is_active else 0, coord_id),
+        (1 if payload.is_active else 0, user_id),
     )
-    updated = conn.execute("SELECT * FROM users WHERE id = ?", (coord_id,)).fetchone()
+    updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     return row_to_user_out(conn, updated)
 
 

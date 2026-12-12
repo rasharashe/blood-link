@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .config import DB_PATH
+from .schemas import normalize_phone
 
 
 def get_connection(db_path: Path = DB_PATH) -> sqlite3.Connection:
@@ -71,9 +72,9 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 phone TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL CHECK (
-                    role IN ('district_admin', 'mandalam_coord', 'panchayat_coord', 'city_coord')
+                    role IN ('super_admin', 'district_admin', 'mandalam_coord', 'panchayat_coord', 'city_coord')
                 ),
-                district_id INTEGER NOT NULL REFERENCES districts(id) ON DELETE CASCADE,
+                district_id INTEGER REFERENCES districts(id) ON DELETE CASCADE,
                 mandalam_id INTEGER REFERENCES mandalams(id) ON DELETE CASCADE,
                 panchayat_id INTEGER REFERENCES panchayats(id) ON DELETE CASCADE,
                 city_id INTEGER REFERENCES cities(id) ON DELETE CASCADE,
@@ -89,6 +90,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     blood_group IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')
                 ),
                 phone TEXT NOT NULL,
+                phone_normalized TEXT,
                 whatsapp TEXT,
                 date_of_birth TEXT NOT NULL,
                 age INTEGER NOT NULL CHECK (age >= 18 AND age <= 65),
@@ -109,7 +111,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
             """
         )
 
-        # Migrate existing donors table if created before date_of_birth existed
+        # Migrate existing donors table if created before date_of_birth / phone_normalized existed
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(donors)").fetchall()}
         if "date_of_birth" not in cols:
             conn.execute("ALTER TABLE donors ADD COLUMN date_of_birth TEXT")
@@ -121,3 +123,26 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     "UPDATE donors SET date_of_birth = ? WHERE id = ?",
                     (f"{approx_year}-01-01", r["id"]),
                 )
+
+        if "phone_normalized" not in cols:
+            conn.execute("ALTER TABLE donors ADD COLUMN phone_normalized TEXT")
+
+        missing_phone_rows = conn.execute(
+            "SELECT id, phone FROM donors WHERE phone_normalized IS NULL OR phone_normalized = ''"
+        ).fetchall()
+        for r in missing_phone_rows:
+            conn.execute(
+                "UPDATE donors SET phone_normalized = ? WHERE id = ?",
+                (normalize_phone(r["phone"]), r["id"]),
+            )
+
+        try:
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_donors_phone_normalized
+                ON donors(phone_normalized)
+                WHERE phone_normalized IS NOT NULL AND phone_normalized != ''
+                """
+            )
+        except sqlite3.IntegrityError:
+            pass

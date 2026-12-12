@@ -104,7 +104,7 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                   1. Download Sample File & Format Guide
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Includes sample rows and valid Cities/Areas inside your scope (up to 5,000 donors per upload).
+                  Includes sample rows and valid Areas inside your scope (up to 5,000 donors per upload).
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -146,7 +146,7 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                     <code className="font-semibold text-slate-800">date_of_birth</code> — YYYY-MM-DD (age 18–65; or fallback <code className="font-semibold text-slate-800">age</code>)
                   </li>
                   <li>
-                    <code className="font-semibold text-slate-800">city</code> — City/Area name (or pick Default City below)
+                    <code className="font-semibold text-slate-800">area</code> — Area name (or pick Default Area below)
                   </li>
                 </ul>
               </div>
@@ -158,7 +158,7 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                     <code className="font-semibold text-slate-800">gender</code> — Male / Female / Other
                   </li>
                   <li>
-                    <code className="font-semibold text-slate-800">panchayat</code> — Needed only if city name repeats
+                    <code className="font-semibold text-slate-800">panchayat</code> — Needed only if area name repeats
                   </li>
                   <li>
                     <code className="font-semibold text-slate-800">whatsapp</code> — Defaults to phone if blank
@@ -176,14 +176,14 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
             </div>
           </div>
 
-          {/* Step 2: Default City fallback */}
+          {/* Step 2: Default Area fallback */}
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-slate-700">
-              2. Target / Default City (used when a row leaves &apos;city&apos; blank)
+              2. Target / Default Area (used when a row leaves &apos;area&apos; blank)
             </label>
             {user.role === 'city_coord' ? (
               <div className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200">
-                Locked to your assigned City: <span className="font-bold text-red-700">{user.scope.city_name}</span>
+                Locked to your assigned Area: <span className="font-bold text-red-700">{user.scope.city_name}</span>
               </div>
             ) : (
               <select
@@ -191,7 +191,7 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                 onChange={(e) => setDefaultCityId(e.target.value ? Number(e.target.value) : '')}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
               >
-                <option value="">Use &apos;city&apos; column from spreadsheet</option>
+                <option value="">Use &apos;area&apos; column from spreadsheet</option>
                 {hierarchy.cities.map((c) => {
                   const p = hierarchy.panchayats.find((x) => x.id === c.panchayat_id);
                   return (

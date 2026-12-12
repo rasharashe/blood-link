@@ -4,6 +4,7 @@ import type {
   DonorStats,
   GenderType,
   ImportResult,
+  ManageableRoleType,
   OrgHierarchy,
   UnitType,
   User,
@@ -91,6 +92,7 @@ export const api = {
     blood_group?: BloodGroup | '';
     include_compatible?: boolean;
     q?: string;
+    district_id?: number | '';
     mandalam_id?: number | '';
     panchayat_id?: number | '';
     city_id?: number | '';
@@ -100,6 +102,7 @@ export const api = {
     if (params.blood_group) sp.set('blood_group', params.blood_group);
     if (params.include_compatible) sp.set('include_compatible', 'true');
     if (params.q?.trim()) sp.set('q', params.q.trim());
+    if (params.district_id) sp.set('district_id', String(params.district_id));
     if (params.mandalam_id) sp.set('mandalam_id', String(params.mandalam_id));
     if (params.panchayat_id) sp.set('panchayat_id', String(params.panchayat_id));
     if (params.city_id) sp.set('city_id', String(params.city_id));
@@ -109,11 +112,13 @@ export const api = {
   },
 
   donorStats: (params: {
+    district_id?: number | '';
     mandalam_id?: number | '';
     panchayat_id?: number | '';
     city_id?: number | '';
   }) => {
     const sp = new URLSearchParams();
+    if (params.district_id) sp.set('district_id', String(params.district_id));
     if (params.mandalam_id) sp.set('mandalam_id', String(params.mandalam_id));
     if (params.panchayat_id) sp.set('panchayat_id', String(params.panchayat_id));
     if (params.city_id) sp.set('city_id', String(params.city_id));
@@ -179,10 +184,16 @@ export const api = {
 
   getHierarchy: () => request<OrgHierarchy>('/api/org/hierarchy'),
 
-  createMandalam: (name: string) =>
-    request<{ id: number; name: string; district_id: number }>('/api/org/mandalams', {
+  createDistrict: (name: string) =>
+    request<{ id: number; name: string }>('/api/org/districts', {
       method: 'POST',
       body: JSON.stringify({ name }),
+    }),
+
+  createMandalam: (name: string, district_id?: number) =>
+    request<{ id: number; name: string; district_id: number }>('/api/org/mandalams', {
+      method: 'POST',
+      body: JSON.stringify({ name, district_id }),
     }),
 
   createPanchayat: (name: string, unit_type: UnitType, mandalam_id: number) =>
@@ -203,25 +214,61 @@ export const api = {
       },
     ),
 
-  listCoordinators: () => request<User[]>('/api/coordinators'),
+  listUsers: (params?: {
+    q?: string;
+    role?: string;
+    district_id?: number | '';
+    is_active?: string;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.q?.trim()) sp.set('q', params.q.trim());
+    if (params?.role) sp.set('role', params.role);
+    if (params?.district_id) sp.set('district_id', String(params.district_id));
+    if (params?.is_active === 'true' || params?.is_active === 'false') {
+      sp.set('is_active', params.is_active);
+    }
+    const qs = sp.toString();
+    return request<User[]>(`/api/users${qs ? `?${qs}` : ''}`);
+  },
 
-  createCoordinator: (payload: {
+  createUser: (payload: {
     full_name: string;
     username: string;
     phone: string;
     password: string;
-    role: 'mandalam_coord' | 'panchayat_coord' | 'city_coord';
+    role: ManageableRoleType;
+    district_id?: number;
     mandalam_id?: number;
     panchayat_id?: number;
     city_id?: number;
   }) =>
-    request<User>('/api/coordinators', {
+    request<User>('/api/users', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  updateCoordinatorStatus: (id: number, is_active: boolean) =>
-    request<User>(`/api/coordinators/${id}/status`, {
+  updateUser: (
+    id: number,
+    payload: Partial<{
+      full_name: string;
+      username: string;
+      phone: string;
+      password: string;
+      role: ManageableRoleType;
+      district_id: number;
+      mandalam_id: number;
+      panchayat_id: number;
+      city_id: number;
+      is_active: boolean;
+    }>,
+  ) =>
+    request<User>(`/api/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  updateUserStatus: (id: number, is_active: boolean) =>
+    request<User>(`/api/users/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ is_active }),
     }),
