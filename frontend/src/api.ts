@@ -315,13 +315,26 @@ export const api = {
     URL.revokeObjectURL(url);
   },
 
-  importDonors: async (file: File, defaultCityId?: number | '') => {
+  importDonors: async (
+    file: File,
+    defaultCityId?: number | '',
+    options?: {
+      createMissingAreas?: boolean;
+      defaultPanchayatId?: number | '';
+    },
+  ) => {
     const token = getStoredToken();
     const base = getApiBaseUrl();
     const formData = new FormData();
     formData.append('file', file);
     if (defaultCityId) {
       formData.append('default_city_id', String(defaultCityId));
+    }
+    if (options?.createMissingAreas) {
+      formData.append('create_missing_areas', 'true');
+      if (options.defaultPanchayatId) {
+        formData.append('default_panchayat_id', String(options.defaultPanchayatId));
+      }
     }
     const res = await fetch(`${base}/api/donors/import`, {
       method: 'POST',

@@ -395,6 +395,8 @@ def download_import_template(
 async def bulk_import_donors(
     file: UploadFile = File(...),
     default_city_id: Optional[int] = Form(default=None),
+    create_missing_areas: bool = Form(default=False),
+    default_panchayat_id: Optional[int] = Form(default=None),
     current_user: UserOut = Depends(get_current_user),
     conn: DBConnection = Depends(get_db),
 ):
@@ -406,6 +408,8 @@ async def bulk_import_donors(
         filename=filename,
         content=content,
         default_city_id=default_city_id,
+        create_missing_areas=create_missing_areas,
+        default_panchayat_id=default_panchayat_id,
     )
 
 

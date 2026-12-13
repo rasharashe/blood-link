@@ -99,5 +99,7 @@ export interface ImportResult {
   created_count: number;
   updated_count: number;
   skipped_count: number;
+  created_areas_count?: number;
+  created_areas?: string[];
   errors: ImportErrorItem[];
 }

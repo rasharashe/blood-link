@@ -8,7 +8,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from .auth import verify_city_in_scope
-from .database import DBConnection, DBRow
+from .database import DBConnection, DBIntegrityError, DBRow
 from .schemas import BLOOD_GROUPS, UserOut, compute_age, normalize_phone
 
 MAX_IMPORT_ROWS = 5000
@@ -221,6 +221,63 @@ def _get_scoped_cities(conn: DBConnection, user: UserOut) -> List[DBRow]:
     ).fetchall()
 
 
+def _get_scoped_panchayats(conn: DBConnection, user: UserOut) -> List[DBRow]:
+    if user.role == "super_admin":
+        return conn.execute(
+            """
+            SELECT p.id AS panchayat_id, p.name AS panchayat_name,
+                   m.id AS mandalam_id, m.name AS mandalam_name,
+                   d.id AS district_id, d.name AS district_name
+            FROM panchayats p
+            JOIN mandalams m ON m.id = p.mandalam_id
+            JOIN districts d ON d.id = m.district_id
+            ORDER BY d.name, m.name, p.name
+            """
+        ).fetchall()
+    if user.role == "city_coord":
+        return []
+    if user.role == "panchayat_coord":
+        return conn.execute(
+            """
+            SELECT p.id AS panchayat_id, p.name AS panchayat_name,
+                   m.id AS mandalam_id, m.name AS mandalam_name,
+                   d.id AS district_id, d.name AS district_name
+            FROM panchayats p
+            JOIN mandalams m ON m.id = p.mandalam_id
+            JOIN districts d ON d.id = m.district_id
+            WHERE p.id = ?
+            """,
+            (user.scope.panchayat_id,),
+        ).fetchall()
+    if user.role == "mandalam_coord":
+        return conn.execute(
+            """
+            SELECT p.id AS panchayat_id, p.name AS panchayat_name,
+                   m.id AS mandalam_id, m.name AS mandalam_name,
+                   d.id AS district_id, d.name AS district_name
+            FROM panchayats p
+            JOIN mandalams m ON m.id = p.mandalam_id
+            JOIN districts d ON d.id = m.district_id
+            WHERE p.mandalam_id = ?
+            ORDER BY p.name
+            """,
+            (user.scope.mandalam_id,),
+        ).fetchall()
+    return conn.execute(
+        """
+        SELECT p.id AS panchayat_id, p.name AS panchayat_name,
+               m.id AS mandalam_id, m.name AS mandalam_name,
+               d.id AS district_id, d.name AS district_name
+        FROM panchayats p
+        JOIN mandalams m ON m.id = p.mandalam_id
+        JOIN districts d ON d.id = m.district_id
+        WHERE m.district_id = ?
+        ORDER BY m.name, p.name
+        """,
+        (user.scope.district_id,),
+    ).fetchall()
+
+
 def _sample_rows_for_user(scoped_cities: List[DBRow]) -> List[List[object]]:
     c1 = scoped_cities[0] if scoped_cities else None
     c2 = scoped_cities[1] if len(scoped_cities) > 1 else c1
@@ -375,11 +432,39 @@ def import_donors_from_file(
     filename: str,
     content: bytes,
     default_city_id: Optional[int] = None,
+    create_missing_areas: bool = False,
+    default_panchayat_id: Optional[int] = None,
 ) -> dict:
     if default_city_id is not None:
         verify_city_in_scope(conn, user, default_city_id)
     elif user.role == "city_coord":
         default_city_id = user.scope.city_id
+
+    if create_missing_areas and user.role == "city_coord":
+        raise HTTPException(
+            status_code=403,
+            detail="Area coordinators do not have permission to create new Areas.",
+        )
+
+    scoped_panchayats = _get_scoped_panchayats(conn, user) if create_missing_areas else []
+    panchayat_by_id: Dict[int, DBRow] = {
+        p["panchayat_id"]: p for p in scoped_panchayats
+    }
+    panchayats_by_name: Dict[str, List[DBRow]] = {}
+    for p in scoped_panchayats:
+        panchayats_by_name.setdefault(p["panchayat_name"].strip().lower(), []).append(p)
+
+    if create_missing_areas:
+        if default_panchayat_id is not None:
+            if default_panchayat_id not in panchayat_by_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Selected Parent Panchayat was not found in your allowed scope.",
+                )
+        elif user.role == "panchayat_coord":
+            default_panchayat_id = user.scope.panchayat_id
+        elif len(scoped_panchayats) == 1:
+            default_panchayat_id = scoped_panchayats[0]["panchayat_id"]
 
     rows = _read_rows_from_file(filename, content)
     if not rows:
@@ -394,11 +479,13 @@ def import_donors_from_file(
     scoped_city_ids = {c["city_id"] for c in scoped_cities}
     by_city_name: Dict[str, List[DBRow]] = {}
     by_city_and_panchayat: Dict[Tuple[str, str], DBRow] = {}
+    by_city_and_panchayat_id: Dict[Tuple[str, int], DBRow] = {}
     for c in scoped_cities:
         cname = c["city_name"].strip().lower()
         pname = c["panchayat_name"].strip().lower()
         by_city_name.setdefault(cname, []).append(c)
         by_city_and_panchayat[(cname, pname)] = c
+        by_city_and_panchayat_id[(cname, c["panchayat_id"])] = c
 
     existing_by_phone: Dict[str, DBRow] = {
         normalize_phone(r["phone"]): r
@@ -408,9 +495,79 @@ def import_donors_from_file(
 
     to_insert: List[tuple] = []
     to_update: List[tuple] = []
+    created_areas: List[str] = []
     errors: List[dict] = []
 
-    def _resolve_target_city(city_name: str, panchayat_name: str, fallback_city_id: Optional[int]) -> Optional[int]:
+    def _get_or_create_area(city_name: str, panchayat_name: str) -> int:
+        if panchayat_name:
+            p_matches = panchayats_by_name.get(panchayat_name.strip().lower(), [])
+            if not p_matches:
+                raise ValueError(
+                    f"Panchayat '{panchayat_name}' not found in your allowed scope"
+                )
+            if len(p_matches) > 1:
+                chosen = next(
+                    (p for p in p_matches if p["panchayat_id"] == default_panchayat_id),
+                    None,
+                )
+                if chosen is None:
+                    raise ValueError(
+                        f"Panchayat '{panchayat_name}' exists in multiple Mandalams; select a Parent Panchayat above"
+                    )
+                target_p = chosen
+            else:
+                target_p = p_matches[0]
+        else:
+            if default_panchayat_id is None or default_panchayat_id not in panchayat_by_id:
+                raise ValueError(
+                    f"Area '{city_name}' not found; select a Parent Panchayat above to auto-create it"
+                )
+            target_p = panchayat_by_id[default_panchayat_id]
+
+        clean_area = city_name.strip()[:100]
+        cname_l = clean_area.lower()
+        target_p_id = target_p["panchayat_id"]
+
+        existing_area = by_city_and_panchayat_id.get((cname_l, target_p_id))
+        if existing_area is not None:
+            return existing_area["city_id"]
+
+        try:
+            cur = conn.execute(
+                "INSERT INTO cities (name, panchayat_id) VALUES (?, ?)",
+                (clean_area, target_p_id),
+            )
+            new_city_id = cur.lastrowid
+        except DBIntegrityError:
+            found = conn.execute(
+                "SELECT id FROM cities WHERE lower(name) = ? AND panchayat_id = ?",
+                (cname_l, target_p_id),
+            ).fetchone()
+            if not found:
+                raise ValueError(f"Could not create Area '{clean_area}'")
+            new_city_id = found["id"]
+
+        area_row = {
+            "city_id": new_city_id,
+            "city_name": clean_area,
+            "panchayat_id": target_p_id,
+            "panchayat_name": target_p["panchayat_name"],
+            "mandalam_name": target_p["mandalam_name"],
+            "district_name": target_p["district_name"],
+        }
+        scoped_city_ids.add(new_city_id)
+        by_city_name.setdefault(cname_l, []).append(area_row)
+        by_city_and_panchayat[(cname_l, target_p["panchayat_name"].strip().lower())] = area_row
+        by_city_and_panchayat_id[(cname_l, target_p_id)] = area_row
+        created_areas.append(f"{clean_area} ({target_p['panchayat_name']})")
+        return new_city_id
+
+    def _resolve_target_city(
+        city_name: str,
+        panchayat_name: str,
+        fallback_city_id: Optional[int],
+        allow_create: bool = False,
+    ) -> Optional[int]:
         if city_name:
             cname_l = city_name.lower()
             if user.role == "city_coord":
@@ -422,15 +579,23 @@ def import_donors_from_file(
                 return user.scope.city_id
             if panchayat_name:
                 match = by_city_and_panchayat.get((cname_l, panchayat_name.lower()))
-                if not match:
-                    raise ValueError(
-                        f"Area '{city_name}' under '{panchayat_name}' not found in your scope"
-                    )
-                return match["city_id"]
+                if match:
+                    return match["city_id"]
+                if allow_create:
+                    return _get_or_create_area(city_name, panchayat_name)
+                raise ValueError(
+                    f"Area '{city_name}' under '{panchayat_name}' not found in your scope"
+                )
             matches = by_city_name.get(cname_l, [])
             if not matches:
+                if allow_create:
+                    return _get_or_create_area(city_name, "")
                 raise ValueError(f"Area '{city_name}' not found in your allowed scope")
             if len(matches) > 1:
+                if default_panchayat_id is not None:
+                    preferred = by_city_and_panchayat_id.get((cname_l, default_panchayat_id))
+                    if preferred is not None:
+                        return preferred["city_id"]
                 raise ValueError(
                     f"Area '{city_name}' exists in multiple Panchayats; add 'panchayat' column"
                 )
@@ -509,7 +674,12 @@ def import_donors_from_file(
                     if raw_available
                     else int(existing["is_available"])
                 )
-                target_city_id = _resolve_target_city(city_name, panchayat_name, default_city_id)
+                target_city_id = _resolve_target_city(
+                    city_name,
+                    panchayat_name,
+                    default_city_id,
+                    allow_create=create_missing_areas,
+                )
                 if target_city_id is None:
                     target_city_id = existing["city_id"]
 
@@ -568,7 +738,12 @@ def import_donors_from_file(
             last_donated_date = _parse_date_value(raw_last_donated)
             is_available = _parse_bool_value(raw_available)
 
-            target_city_id = _resolve_target_city(city_name, panchayat_name, default_city_id)
+            target_city_id = _resolve_target_city(
+                city_name,
+                panchayat_name,
+                default_city_id,
+                allow_create=create_missing_areas,
+            )
             if target_city_id is None:
                 raise ValueError("Missing 'area' (or select a Default Area before uploading)")
 
@@ -626,5 +801,7 @@ def import_donors_from_file(
         "created_count": len(to_insert),
         "updated_count": len(to_update),
         "skipped_count": len(errors),
+        "created_areas_count": len(created_areas),
+        "created_areas": created_areas[:50],
         "errors": errors[:50],
     }

@@ -27,10 +27,14 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
 }) => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [defaultCityId, setDefaultCityId] = useState<number | ''>('');
+  const [createMissingAreas, setCreateMissingAreas] = useState(false);
+  const [defaultPanchayatId, setDefaultPanchayatId] = useState<number | ''>('');
   const [uploading, setUploading] = useState(false);
   const [downloading, setDownloading] = useState<'xlsx' | 'csv' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
+
+  const canCreateAreas = user.role !== 'city_coord';
 
   useEffect(() => {
     if (!open) return;
@@ -38,7 +42,12 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
     setError(null);
     setResult(null);
     setDefaultCityId(user.scope.city_id ?? '');
-  }, [open, user.scope.city_id]);
+    setCreateMissingAreas(false);
+    setDefaultPanchayatId(
+      user.scope.panchayat_id ??
+        (hierarchy.panchayats.length === 1 ? hierarchy.panchayats[0].id : ''),
+    );
+  }, [open, user.scope.city_id, user.scope.panchayat_id, hierarchy.panchayats]);
 
   if (!open) return null;
 
@@ -64,9 +73,16 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
     setResult(null);
     setUploading(true);
     try {
-      const res = await api.importDonors(selectedFile, defaultCityId);
+      const res = await api.importDonors(selectedFile, defaultCityId, {
+        createMissingAreas: canCreateAreas && createMissingAreas,
+        defaultPanchayatId,
+      });
       setResult(res);
-      if (res.created_count > 0 || res.updated_count > 0) {
+      if (
+        res.created_count > 0 ||
+        res.updated_count > 0 ||
+        (res.created_areas_count ?? 0) > 0
+      ) {
         onImported();
       }
     } catch (err) {
@@ -179,32 +195,89 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
             </div>
           </div>
 
-          {/* Step 2: Default Area fallback */}
-          <div className="space-y-1.5">
+          {/* Step 2: Area Options & Default Fallback */}
+          <div className="space-y-3">
             <label className="block text-xs font-bold text-slate-700">
-              2. Target / Default Area (used when a row leaves &apos;area&apos; blank)
+              2. Area Options &amp; Auto-Create Settings
             </label>
-            {user.role === 'city_coord' ? (
-              <div className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200">
-                Locked to your assigned Area: <span className="font-bold text-red-700">{user.scope.city_name}</span>
+
+            {canCreateAreas && (
+              <div className="rounded-xl border border-red-200/80 bg-rose-50/40 p-3.5 space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createMissingAreas}
+                    onChange={(e) => setCreateMissingAreas(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-red-600 focus:ring-red-500 cursor-pointer"
+                  />
+                  <div className="text-xs">
+                    <div className="font-bold text-slate-800">
+                      Auto-create missing Areas if not already created
+                    </div>
+                    <div className="text-slate-600 mt-0.5">
+                      When an <code className="font-semibold">area</code> in the file does not exist yet, create it automatically under the selected Panchayat and add the donor.
+                    </div>
+                  </div>
+                </label>
+
+                {createMissingAreas && (
+                  <div className="pt-1 pl-6 space-y-1">
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      Parent Panchayat for new Areas (used when &apos;panchayat&apos; column is blank)
+                    </label>
+                    <select
+                      value={defaultPanchayatId}
+                      onChange={(e) =>
+                        setDefaultPanchayatId(e.target.value ? Number(e.target.value) : '')
+                      }
+                      disabled={user.role === 'panchayat_coord'}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white disabled:bg-slate-100"
+                    >
+                      <option value="">
+                        {hierarchy.panchayats.length === 0
+                          ? 'No Panchayats found — create a Panchayat under Locations first'
+                          : 'Select Parent Panchayat (required unless spreadsheet includes panchayat column)'}
+                      </option>
+                      {hierarchy.panchayats.map((p) => {
+                        const m = hierarchy.mandalams.find((x) => x.id === p.mandalam_id);
+                        return (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.unit_type}{m ? ` · ${m.name}` : ''})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
               </div>
-            ) : (
-              <select
-                value={defaultCityId}
-                onChange={(e) => setDefaultCityId(e.target.value ? Number(e.target.value) : '')}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-              >
-                <option value="">Use &apos;area&apos; column from spreadsheet</option>
-                {hierarchy.cities.map((c) => {
-                  const p = hierarchy.panchayats.find((x) => x.id === c.panchayat_id);
-                  return (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({p?.name})
-                    </option>
-                  );
-                })}
-              </select>
             )}
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-semibold text-slate-600">
+                Target / Default Area (used when a row leaves &apos;area&apos; blank)
+              </label>
+              {user.role === 'city_coord' ? (
+                <div className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200">
+                  Locked to your assigned Area: <span className="font-bold text-red-700">{user.scope.city_name}</span>
+                </div>
+              ) : (
+                <select
+                  value={defaultCityId}
+                  onChange={(e) => setDefaultCityId(e.target.value ? Number(e.target.value) : '')}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                >
+                  <option value="">Use &apos;area&apos; column from spreadsheet</option>
+                  {hierarchy.cities.map((c) => {
+                    const p = hierarchy.panchayats.find((x) => x.id === c.panchayat_id);
+                    return (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({p?.name})
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+            </div>
           </div>
 
           {/* Step 3: File Picker */}
@@ -266,6 +339,14 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                     </span>
                   </>
                 )}
+                {(result.created_areas_count ?? 0) > 0 && (
+                  <>
+                    <span className="text-slate-400">·</span>
+                    <span className="font-bold text-purple-700">
+                      {result.created_areas_count} new area(s) created
+                    </span>
+                  </>
+                )}
                 <span className="text-slate-400">·</span>
                 <span className="text-slate-600">Total rows: {result.total_rows}</span>
                 {result.skipped_count > 0 && (
@@ -277,6 +358,13 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                   </>
                 )}
               </div>
+
+              {result.created_areas && result.created_areas.length > 0 && (
+                <div className="rounded-lg bg-purple-50 border border-purple-200 px-3 py-2 text-xs text-purple-900">
+                  <span className="font-semibold">Created Areas:</span>{' '}
+                  {result.created_areas.join(', ')}
+                </div>
+              )}
 
               {result.errors.length > 0 && (
                 <div className="max-h-36 overflow-y-auto rounded-lg bg-white border border-amber-200 p-2.5 space-y-1 text-xs">

@@ -577,3 +577,85 @@ def test_health_and_postgres_sql_translator(client: TestClient):
     assert "'keep ? LIKE literal'" in translated
     assert "ILIKE %s AND id = %s" in translated
     assert "to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')" in translated
+
+
+def test_bulk_import_auto_create_missing_areas_and_permissions(client: TestClient):
+    ctx = setup_hierarchy_and_users(client)
+    sa_headers = ctx["sa_headers"]
+    panch_headers = auth_header(client, "panch_tirur", "password123")
+    city_headers = auth_header(client, "city_tirurtown", "password123")
+
+    csv_payload = (
+        "full_name,blood_group,phone,date_of_birth,gender,area,panchayat\n"
+        "Alice NewArea,O+,9847700001,1998-04-12,Female,Brand New Area,\n"
+        "Bob SameNewArea,A+,9847700002,1997-05-10,Male,Brand New Area,\n"
+        "Charlie ExplicitPanch,B+,9847700003,1996-06-15,Male,PMNA Auto Area,Perinthalmanna\n"
+        "Bad Row,INVALID,9847700004,1996-06-15,Male,Should Not Exist Area,\n"
+    ).encode("utf-8")
+
+    # Area coordinator cannot auto-create areas
+    forbidden_city = client.post(
+        "/api/donors/import",
+        headers=city_headers,
+        data={"create_missing_areas": "true"},
+        files={"file": ("new_areas.csv", csv_payload, "text/csv")},
+    )
+    assert forbidden_city.status_code == 403
+
+    # Super Admin with create_missing_areas=true & default_panchayat_id auto-creates valid areas
+    resp = client.post(
+        "/api/donors/import",
+        headers=sa_headers,
+        data={
+            "create_missing_areas": "true",
+            "default_panchayat_id": str(ctx["p_tirur"]),
+        },
+        files={"file": ("new_areas.csv", csv_payload, "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["created_count"] == 3
+    assert body["skipped_count"] == 1
+    assert body["created_areas_count"] == 2
+    assert "Brand New Area (Tirur Municipality)" in body["created_areas"]
+    assert "PMNA Auto Area (Perinthalmanna)" in body["created_areas"]
+
+    org = client.get("/api/org/hierarchy", headers=sa_headers).json()
+    city_names = {c["name"] for c in org["cities"]}
+    assert "Brand New Area" in city_names
+    assert "PMNA Auto Area" in city_names
+    assert "Should Not Exist Area" not in city_names
+
+    # Panchayat coordinator can auto-create within own Panchayat, but not another Panchayat
+    p_bad = client.post(
+        "/api/donors/import",
+        headers=panch_headers,
+        data={
+            "create_missing_areas": "true",
+            "default_panchayat_id": str(ctx["p_pmna"]),
+        },
+        files={
+            "file": (
+                "p_bad.csv",
+                b"full_name,blood_group,phone,date_of_birth,area\nDave,O+,9847700005,1995-01-01,Outside Area\n",
+                "text/csv",
+            )
+        },
+    )
+    assert p_bad.status_code == 403
+
+    p_ok = client.post(
+        "/api/donors/import",
+        headers=panch_headers,
+        data={"create_missing_areas": "true"},
+        files={
+            "file": (
+                "p_ok.csv",
+                b"full_name,blood_group,phone,date_of_birth,area\nEva Panch,AB+,9847700006,1995-02-02,Tirur East Ward\n",
+                "text/csv",
+            )
+        },
+    )
+    assert p_ok.status_code == 200, p_ok.text
+    assert p_ok.json()["created_count"] == 1
+    assert p_ok.json()["created_areas_count"] == 1
