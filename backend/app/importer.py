@@ -391,6 +391,7 @@ def import_donors_from_file(
         )
 
     scoped_cities = _get_scoped_cities(conn, user)
+    scoped_city_ids = {c["city_id"] for c in scoped_cities}
     by_city_name: Dict[str, List[sqlite3.Row]] = {}
     by_city_and_panchayat: Dict[Tuple[str, str], sqlite3.Row] = {}
     for c in scoped_cities:
@@ -399,43 +400,160 @@ def import_donors_from_file(
         by_city_name.setdefault(cname, []).append(c)
         by_city_and_panchayat[(cname, pname)] = c
 
-    existing_phones = {
-        normalize_phone(r["phone"])
-        for r in conn.execute("SELECT phone FROM donors").fetchall()
+    existing_by_phone: Dict[str, sqlite3.Row] = {
+        normalize_phone(r["phone"]): r
+        for r in conn.execute("SELECT * FROM donors").fetchall()
     }
     seen_in_file = set()
 
     to_insert: List[tuple] = []
+    to_update: List[tuple] = []
     errors: List[dict] = []
+
+    def _resolve_target_city(city_name: str, panchayat_name: str, fallback_city_id: Optional[int]) -> Optional[int]:
+        if city_name:
+            cname_l = city_name.lower()
+            if user.role == "city_coord":
+                expected = (user.scope.city_name or "").strip().lower()
+                if cname_l != expected:
+                    raise ValueError(
+                        f"Area coordinators can only import donors into '{user.scope.city_name}'"
+                    )
+                return user.scope.city_id
+            if panchayat_name:
+                match = by_city_and_panchayat.get((cname_l, panchayat_name.lower()))
+                if not match:
+                    raise ValueError(
+                        f"Area '{city_name}' under '{panchayat_name}' not found in your scope"
+                    )
+                return match["city_id"]
+            matches = by_city_name.get(cname_l, [])
+            if not matches:
+                raise ValueError(f"Area '{city_name}' not found in your allowed scope")
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Area '{city_name}' exists in multiple Panchayats; add 'panchayat' column"
+                )
+            return matches[0]["city_id"]
+        if fallback_city_id is not None:
+            return fallback_city_id
+        return None
 
     for row_num, data in rows:
         try:
-            full_name = _cell_to_str(data.get("full_name"))
-            if len(full_name) < 2:
-                raise ValueError("Missing or too-short 'full_name'")
-
-            raw_bg = _cell_to_str(data.get("blood_group")).upper().replace(" ", "")
-            if raw_bg not in BLOOD_GROUPS:
-                raise ValueError(f"Invalid blood_group '{raw_bg or '(empty)'}'")
-
             phone = _cell_to_str(data.get("phone"))
             norm_phone = normalize_phone(phone)
             if len(phone) < 7 or len(phone) > 20 or len(norm_phone) < 7:
                 raise ValueError(f"Invalid phone '{phone or '(empty)'}'")
-            if norm_phone in existing_phones:
-                raise ValueError(f"Duplicate mobile number '{phone}' (already registered)")
             if norm_phone in seen_in_file:
                 raise ValueError(f"Duplicate mobile number '{phone}' (repeated in this file)")
-            seen_in_file.add(norm_phone)
 
+            existing = existing_by_phone.get(norm_phone)
+            raw_full_name = _cell_to_str(data.get("full_name"))
+            raw_bg = _cell_to_str(data.get("blood_group")).upper().replace(" ", "")
             raw_dob = data.get("date_of_birth")
-            dob_str = _parse_date_value(raw_dob)
-            if dob_str:
+            raw_dob_str = _cell_to_str(raw_dob)
+            raw_age = _cell_to_str(data.get("age"))
+            raw_gender = _cell_to_str(data.get("gender"))
+            raw_last_donated = data.get("last_donated_date")
+            raw_last_donated_str = _cell_to_str(raw_last_donated)
+            raw_available = _cell_to_str(data.get("is_available"))
+            city_name = _cell_to_str(data.get("city"))
+            panchayat_name = _cell_to_str(data.get("panchayat"))
+            raw_whatsapp = _cell_to_str(data.get("whatsapp"))
+            raw_house_name = _cell_to_str(data.get("house_name"))[:150]
+            raw_address_note = _cell_to_str(data.get("address_note"))[:200]
+            raw_notes = _cell_to_str(data.get("notes"))[:300]
+
+            if existing is not None:
+                if existing["city_id"] not in scoped_city_ids:
+                    raise ValueError(
+                        f"Mobile number '{phone}' belongs to a donor outside your allowed scope"
+                    )
+
+                full_name = raw_full_name if raw_full_name else existing["full_name"]
+                if len(full_name) < 2:
+                    raise ValueError("Missing or too-short 'full_name'")
+
+                blood_group = raw_bg if raw_bg else existing["blood_group"]
+                if blood_group not in BLOOD_GROUPS:
+                    raise ValueError(f"Invalid blood_group '{blood_group}'")
+
+                if raw_dob_str:
+                    dob_str = _parse_date_value(raw_dob)
+                    age = compute_age(dob_str)
+                    if age < 18 or age > 65:
+                        raise ValueError(
+                            f"Calculated age {age} from date_of_birth '{dob_str}' must be between 18 and 65"
+                        )
+                elif raw_age:
+                    try:
+                        age = int(float(raw_age))
+                    except ValueError:
+                        raise ValueError(f"Invalid age '{raw_age}'")
+                    if age < 18 or age > 65:
+                        raise ValueError(f"Age {age} must be between 18 and 65")
+                    dob_str = f"{date.today().year - age}-01-01"
+                else:
+                    dob_str = existing["date_of_birth"]
+                    age = compute_age(dob_str) if dob_str else int(existing["age"])
+
+                gender = _parse_gender(raw_gender) if raw_gender else existing["gender"]
+                last_donated_date = (
+                    _parse_date_value(raw_last_donated)
+                    if raw_last_donated_str
+                    else existing["last_donated_date"]
+                )
+                is_available = (
+                    (1 if _parse_bool_value(raw_available) else 0)
+                    if raw_available
+                    else int(existing["is_available"])
+                )
+                target_city_id = _resolve_target_city(city_name, panchayat_name, default_city_id)
+                if target_city_id is None:
+                    target_city_id = existing["city_id"]
+
+                house_name = raw_house_name if raw_house_name else (existing["house_name"] or "")
+                whatsapp = raw_whatsapp[:20] if raw_whatsapp else (existing["whatsapp"] or phone)[:20]
+                address_note = raw_address_note if raw_address_note else (existing["address_note"] or "")
+                notes = raw_notes if raw_notes else (existing["notes"] or "")
+
+                seen_in_file.add(norm_phone)
+                to_update.append(
+                    (
+                        full_name[:100],
+                        blood_group,
+                        phone,
+                        norm_phone,
+                        whatsapp,
+                        dob_str,
+                        age,
+                        gender,
+                        house_name,
+                        target_city_id,
+                        address_note,
+                        last_donated_date,
+                        is_available,
+                        notes,
+                        existing["id"],
+                    )
+                )
+                continue
+
+            # New donor insert path
+            if len(raw_full_name) < 2:
+                raise ValueError("Missing or too-short 'full_name'")
+            if raw_bg not in BLOOD_GROUPS:
+                raise ValueError(f"Invalid blood_group '{raw_bg or '(empty)'}'")
+
+            if raw_dob_str:
+                dob_str = _parse_date_value(raw_dob)
                 age = compute_age(dob_str)
                 if age < 18 or age > 65:
-                    raise ValueError(f"Calculated age {age} from date_of_birth '{dob_str}' must be between 18 and 65")
+                    raise ValueError(
+                        f"Calculated age {age} from date_of_birth '{dob_str}' must be between 18 and 65"
+                    )
             else:
-                raw_age = _cell_to_str(data.get("age"))
                 if not raw_age:
                     raise ValueError("Missing 'date_of_birth' (YYYY-MM-DD)")
                 try:
@@ -446,51 +564,20 @@ def import_donors_from_file(
                     raise ValueError(f"Age {age} must be between 18 and 65")
                 dob_str = f"{date.today().year - age}-01-01"
 
-            gender = _parse_gender(data.get("gender"))
-            last_donated_date = _parse_date_value(data.get("last_donated_date"))
-            is_available = _parse_bool_value(data.get("is_available"))
+            gender = _parse_gender(raw_gender)
+            last_donated_date = _parse_date_value(raw_last_donated)
+            is_available = _parse_bool_value(raw_available)
 
-            city_name = _cell_to_str(data.get("city"))
-            panchayat_name = _cell_to_str(data.get("panchayat"))
-
-            if city_name:
-                cname_l = city_name.lower()
-                if user.role == "city_coord":
-                    expected = (user.scope.city_name or "").strip().lower()
-                    if cname_l != expected:
-                        raise ValueError(
-                            f"Area coordinators can only import donors into '{user.scope.city_name}'"
-                        )
-                    target_city_id = user.scope.city_id
-                elif panchayat_name:
-                    match = by_city_and_panchayat.get((cname_l, panchayat_name.lower()))
-                    if not match:
-                        raise ValueError(
-                            f"Area '{city_name}' under '{panchayat_name}' not found in your scope"
-                        )
-                    target_city_id = match["city_id"]
-                else:
-                    matches = by_city_name.get(cname_l, [])
-                    if not matches:
-                        raise ValueError(f"Area '{city_name}' not found in your allowed scope")
-                    if len(matches) > 1:
-                        raise ValueError(
-                            f"Area '{city_name}' exists in multiple Panchayats; add 'panchayat' column"
-                        )
-                    target_city_id = matches[0]["city_id"]
-            elif default_city_id is not None:
-                target_city_id = default_city_id
-            else:
+            target_city_id = _resolve_target_city(city_name, panchayat_name, default_city_id)
+            if target_city_id is None:
                 raise ValueError("Missing 'area' (or select a Default Area before uploading)")
 
-            whatsapp = _cell_to_str(data.get("whatsapp")) or phone
-            house_name = _cell_to_str(data.get("house_name"))[:150]
-            address_note = _cell_to_str(data.get("address_note"))[:200]
-            notes = _cell_to_str(data.get("notes"))[:300]
+            whatsapp = raw_whatsapp or phone
+            seen_in_file.add(norm_phone)
 
             to_insert.append(
                 (
-                    full_name[:100],
+                    raw_full_name[:100],
                     raw_bg,
                     phone,
                     norm_phone,
@@ -498,17 +585,30 @@ def import_donors_from_file(
                     dob_str,
                     age,
                     gender,
-                    house_name,
+                    raw_house_name,
                     target_city_id,
-                    address_note,
+                    raw_address_note,
                     last_donated_date,
                     1 if is_available else 0,
-                    notes,
+                    raw_notes,
                     user.id,
                 )
             )
         except ValueError as exc:
             errors.append({"row": row_num, "reason": str(exc)})
+
+    if to_update:
+        conn.executemany(
+            """
+            UPDATE donors SET
+                full_name = ?, blood_group = ?, phone = ?, phone_normalized = ?, whatsapp = ?,
+                date_of_birth = ?, age = ?, gender = ?, house_name = ?, city_id = ?,
+                address_note = ?, last_donated_date = ?, is_available = ?, notes = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            to_update,
+        )
 
     if to_insert:
         conn.executemany(
@@ -524,6 +624,7 @@ def import_donors_from_file(
     return {
         "total_rows": len(rows),
         "created_count": len(to_insert),
+        "updated_count": len(to_update),
         "skipped_count": len(errors),
         "errors": errors[:50],
     }

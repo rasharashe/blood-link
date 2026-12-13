@@ -183,32 +183,59 @@ export function App() {
   }, [user]);
 
   const handleCopyAvailableList = async () => {
-    const ready = donors.filter((d) => d.can_donate_now);
-    const list = ready.length > 0 ? ready : donors;
-    if (list.length === 0) return;
+    if (!user) return;
+    const targetAreas =
+      user.role === 'city_coord'
+        ? [
+            {
+              name: user.scope.city_name || 'My Area',
+              donor_count: stats?.total_donors ?? donors.length,
+            },
+          ]
+        : filterCityId
+          ? filteredCities.filter((c) => c.id === filterCityId)
+          : filteredCities;
 
-    const lines = list.map(
-      (d, idx) =>
-        `${idx + 1}. ${d.full_name}${d.house_name ? ` (${d.house_name})` : ''} [${d.blood_group}] - ${d.phone} (${d.city_name}, ${d.panchayat_name})`,
-    );
-    const header = `BloodLink Donors (${selectedBg || 'All Groups'}) - ${scopeBreadcrumb}`;
-    await navigator.clipboard.writeText(`${header}\n${lines.join('\n')}`);
+    if (targetAreas.length === 0) return;
+
+    const lines = targetAreas.map((area) => `${area.name}: ${area.donor_count}`);
+    await navigator.clipboard.writeText(lines.join('\n'));
     setCopiedToast(true);
     setTimeout(() => setCopiedToast(false), 2000);
   };
 
-  const handleToggleAvailability = async (donor: Donor) => {
-    await api.toggleAvailability(donor.id, !donor.is_available);
-    await loadDonorsAndStats();
-  };
+  const lowBloodGroups = useMemo(() => {
+    if (!stats) return [];
+    return BLOOD_GROUPS.map((bg) => ({
+      bg,
+      total: stats.by_blood_group[bg]?.total ?? 0,
+    }))
+      .sort((a, b) => a.total - b.total)
+      .slice(0, 3);
+  }, [stats]);
 
-  const handleMarkDonated = async (donor: Donor) => {
-    if (!window.confirm(`Mark ${donor.full_name} as donated today? This starts a 90-day cooldown.`)) {
-      return;
-    }
-    await api.markDonated(donor.id);
-    await loadDonorsAndStats();
-  };
+  const negativeStats = useMemo(() => {
+    if (!stats) return { total: 0, breakdown: [] as Array<{ bg: BloodGroup; total: number }> };
+    const negGroups: BloodGroup[] = ['O-', 'A-', 'B-', 'AB-'];
+    const breakdown = negGroups.map((bg) => ({
+      bg,
+      total: stats.by_blood_group[bg]?.total ?? 0,
+    }));
+    return {
+      total: breakdown.reduce((sum, item) => sum + item.total, 0),
+      breakdown,
+    };
+  }, [stats]);
+
+  const areaCoverage = useMemo(() => {
+    const activeAreas = filterCityId
+      ? filteredCities.filter((c) => c.id === filterCityId)
+      : filteredCities;
+    const totalAreas = activeAreas.length;
+    const coveredAreas = activeAreas.filter((c) => c.donor_count > 0).length;
+    const topArea = [...activeAreas].sort((a, b) => b.donor_count - a.donor_count)[0];
+    return { totalAreas, coveredAreas, topArea };
+  }, [filteredCities, filterCityId]);
 
   const handleDeleteDonor = async (donor: Donor) => {
     if (!window.confirm(`Remove ${donor.full_name} (${donor.blood_group}) from registry?`)) {
@@ -369,22 +396,54 @@ export function App() {
             )}
             {/* Summary Metrics */}
             {stats && (
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
                   <p className="text-xs font-medium text-slate-500">Total Donors in Scope</p>
                   <p className="text-2xl font-bold text-slate-900 mt-1">{stats.total_donors}</p>
+                  <p className="text-[11px] text-slate-400 mt-1 truncate">{scopeBreadcrumb}</p>
                 </div>
-                <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-xs">
-                  <p className="text-xs font-medium text-emerald-700">Available & Eligible Now</p>
-                  <p className="text-2xl font-bold text-emerald-700 mt-1">{stats.available_now}</p>
-                </div>
+
                 <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-xs">
-                  <p className="text-xs font-medium text-amber-700">In 90-Day Cooldown</p>
-                  <p className="text-2xl font-bold text-amber-700 mt-1">{stats.cooldown_count}</p>
+                  <p className="text-xs font-medium text-amber-800">Low Stock Blood Groups</p>
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {lowBloodGroups.map((item) => (
+                      <button
+                        key={item.bg}
+                        type="button"
+                        onClick={() => setSelectedBg(selectedBg === item.bg ? '' : item.bg)}
+                        className={`px-2 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                          item.total === 0
+                            ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                            : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                        }`}
+                      >
+                        {item.bg}: {item.total}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                <div className="bg-white rounded-2xl border border-rose-200 p-4 shadow-xs">
+                  <p className="text-xs font-medium text-red-700">Rare Negative Groups</p>
+                  <p className="text-2xl font-bold text-red-700 mt-1">{negativeStats.total}</p>
+                  <p className="text-[11px] text-slate-500 mt-1 truncate">
+                    {negativeStats.breakdown.map((b) => `${b.bg} (${b.total})`).join(' · ')}
+                  </p>
+                </div>
+
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-                  <p className="text-xs font-medium text-slate-500">Temporarily Unavailable</p>
-                  <p className="text-2xl font-bold text-slate-700 mt-1">{stats.unavailable_count}</p>
+                  <p className="text-xs font-medium text-slate-500">Areas Covered</p>
+                  <p className="text-2xl font-bold text-slate-900 mt-1">
+                    {areaCoverage.coveredAreas}{' '}
+                    <span className="text-sm font-semibold text-slate-400">
+                      / {areaCoverage.totalAreas}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1 truncate">
+                    {areaCoverage.topArea && areaCoverage.topArea.donor_count > 0
+                      ? `Top: ${areaCoverage.topArea.name} (${areaCoverage.topArea.donor_count})`
+                      : 'No donors registered yet'}
+                  </p>
                 </div>
               </div>
             )}
@@ -457,7 +516,12 @@ export function App() {
                   <button
                     type="button"
                     onClick={handleCopyAvailableList}
-                    disabled={donors.length === 0}
+                    disabled={
+                      user.role !== 'city_coord' &&
+                      (filterCityId
+                        ? filteredCities.filter((c) => c.id === filterCityId).length === 0
+                        : filteredCities.length === 0)
+                    }
                     className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer"
                   >
                     {copiedToast ? (
@@ -635,8 +699,6 @@ export function App() {
                   <DonorCard
                     key={donor.id}
                     donor={donor}
-                    onToggleAvailability={handleToggleAvailability}
-                    onMarkDonated={handleMarkDonated}
                     onEdit={(d) => {
                       setEditingDonor(d);
                       setDonorModalOpen(true);

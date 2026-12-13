@@ -459,24 +459,60 @@ def test_duplicate_phone_restriction(client: TestClient):
         == 409
     )
 
-    # Bulk CSV import rejects existing DB duplicate and in-file duplicate
+    # Bulk CSV import upserts existing donor by phone (updates house_name/DOB) and rejects in-file duplicate
     csv_body = "\n".join([
-        "full_name,blood_group,phone,date_of_birth,city",
-        "Existing Collision,O+,+91 9847111001,1994-01-01,Tirur Town",
-        "Fresh Valid,A-,9847999000,1996-06-15,Tirur Town",
-        "File Duplicate,B+,09847999000,1996-06-15,Payyanangadi",
+        "full_name,blood_group,phone,date_of_birth,house_name,area",
+        "First Donor Updated,O+,+91 9847111001,1994-01-01,Rose Villa,Tirur Town",
+        "Fresh Valid,A-,9847999000,1996-06-15,Green House,Tirur Town",
+        "File Duplicate,B+,09847999000,1996-06-15,Other House,Payyanangadi",
     ]).encode("utf-8")
     imp = client.post(
         "/api/donors/import",
         headers=sa_headers,
-        files={"file": ("dup_check.csv", csv_body, "text/csv")},
+        files={"file": ("upsert_check.csv", csv_body, "text/csv")},
     )
     assert imp.status_code == 200
     imp_json = imp.json()
     assert imp_json["created_count"] == 1
-    assert imp_json["skipped_count"] == 2
-    assert "already registered" in imp_json["errors"][0]["reason"].lower()
-    assert "repeated in this file" in imp_json["errors"][1]["reason"].lower()
+    assert imp_json["updated_count"] == 1
+    assert imp_json["skipped_count"] == 1
+    assert "repeated in this file" in imp_json["errors"][0]["reason"].lower()
+
+    # Verify first donor was updated in-place (not duplicated) with new house_name and DOB
+    all_donors = client.get("/api/donors", headers=sa_headers).json()
+    matching = [d for d in all_donors if d["id"] == first_id]
+    assert len(matching) == 1
+    assert matching[0]["full_name"] == "First Donor Updated"
+    assert matching[0]["house_name"] == "Rose Villa"
+    assert matching[0]["date_of_birth"] == "1994-01-01"
+
+    # Partial update CSV (phone + house_name only) updates house_name while preserving existing fields
+    partial_csv = "\n".join([
+        "phone,house_name",
+        "9847222002,White House",
+    ]).encode("utf-8")
+    imp2 = client.post(
+        "/api/donors/import",
+        headers=sa_headers,
+        files={"file": ("partial_house.csv", partial_csv, "text/csv")},
+    )
+    assert imp2.status_code == 200
+    assert imp2.json()["updated_count"] == 1
+    updated_second = [d for d in client.get("/api/donors", headers=sa_headers).json() if d["id"] == second_id][0]
+    assert updated_second["house_name"] == "White House"
+    assert updated_second["full_name"] == "Second Donor"
+
+    # Out-of-scope city coordinator cannot update another Area's donor via CSV import
+    payyan_headers = auth_header(client, "city_payyanangadi", "password123")
+    cross_scope = client.post(
+        "/api/donors/import",
+        headers=payyan_headers,
+        files={"file": ("cross_scope.csv", partial_csv, "text/csv")},
+    )
+    assert cross_scope.status_code == 200
+    assert cross_scope.json()["updated_count"] == 0
+    assert cross_scope.json()["skipped_count"] == 1
+    assert "outside your allowed scope" in cross_scope.json()["errors"][0]["reason"].lower()
 
 
 def test_delete_location_units_and_permissions(client: TestClient):

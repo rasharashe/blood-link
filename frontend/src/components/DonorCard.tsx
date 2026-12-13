@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  CalendarCheck,
   CheckCircle2,
   Clock,
   Home,
@@ -8,7 +7,6 @@ import {
   MessageCircle,
   Pencil,
   Phone,
-  Power,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -16,16 +14,12 @@ import type { Donor } from '../types';
 
 interface DonorCardProps {
   donor: Donor;
-  onToggleAvailability: (donor: Donor) => void;
-  onMarkDonated: (donor: Donor) => void;
   onEdit: (donor: Donor) => void;
   onDelete: (donor: Donor) => void;
 }
 
 export const DonorCard: React.FC<DonorCardProps> = ({
   donor,
-  onToggleAvailability,
-  onMarkDonated,
   onEdit,
   onDelete,
 }) => {
@@ -138,26 +132,6 @@ export const DonorCard: React.FC<DonorCardProps> = ({
         </div>
 
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onMarkDonated(donor)}
-            title="Mark as donated today (starts 90-day cooldown)"
-            className="p-1.5 rounded-lg text-slate-500 hover:text-red-700 hover:bg-rose-50 transition cursor-pointer"
-          >
-            <CalendarCheck className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onToggleAvailability(donor)}
-            title={donor.is_available ? 'Mark unavailable' : 'Mark available'}
-            className={`p-1.5 rounded-lg transition cursor-pointer ${
-              donor.is_available
-                ? 'text-emerald-600 hover:bg-emerald-50'
-                : 'text-slate-400 hover:text-emerald-600 hover:bg-slate-100'
-            }`}
-          >
-            <Power className="w-4 h-4" />
-          </button>
           <button
             type="button"
             onClick={() => onEdit(donor)}

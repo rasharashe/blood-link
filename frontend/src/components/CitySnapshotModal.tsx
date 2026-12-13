@@ -9,7 +9,7 @@ interface CitySnapshotModalProps {
 }
 
 /**
- * Temporary Super Admin UI to view all cities and their total registered donor counts
+ * Temporary Super Admin UI to view all Areas and their total registered donor counts
  * in a single clean, screenshot-ready card layout.
  */
 export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
@@ -18,27 +18,46 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
   onClose,
 }) => {
   const [sortBy, setSortBy] = useState<'count' | 'name'>('count');
-  const [showLocationSub, setShowLocationSub] = useState(true);
+  const [showLocationSub, setShowLocationSub] = useState(false);
+  const [filterDistrictId, setFilterDistrictId] = useState<number | ''>('');
+  const [filterMandalamId, setFilterMandalamId] = useState<number | ''>('');
+  const [customTitle, setCustomTitle] = useState('');
   const [copied, setCopied] = useState(false);
+
+  const availableMandalams = useMemo(
+    () =>
+      hierarchy.mandalams.filter(
+        (m) => !filterDistrictId || m.district_id === filterDistrictId,
+      ),
+    [hierarchy.mandalams, filterDistrictId],
+  );
 
   const cityRows = useMemo(() => {
     const panchayatMap = new Map(hierarchy.panchayats.map((p) => [p.id, p]));
     const mandalamMap = new Map(hierarchy.mandalams.map((m) => [m.id, m]));
     const districtMap = new Map(hierarchy.districts.map((d) => [d.id, d]));
 
-    const rows = hierarchy.cities.map((c) => {
-      const panchayat = panchayatMap.get(c.panchayat_id);
-      const mandalam = panchayat ? mandalamMap.get(panchayat.mandalam_id) : undefined;
-      const district = mandalam ? districtMap.get(mandalam.district_id) : undefined;
-      return {
-        id: c.id,
-        name: c.name,
-        donorCount: c.donor_count,
-        panchayatName: panchayat?.name || '',
-        mandalamName: mandalam?.name || '',
-        districtName: district?.name || '',
-      };
-    });
+    const rows = hierarchy.cities
+      .map((c) => {
+        const panchayat = panchayatMap.get(c.panchayat_id);
+        const mandalam = panchayat ? mandalamMap.get(panchayat.mandalam_id) : undefined;
+        const district = mandalam ? districtMap.get(mandalam.district_id) : undefined;
+        return {
+          id: c.id,
+          name: c.name,
+          donorCount: c.donor_count,
+          panchayatName: panchayat?.name || '',
+          mandalamId: mandalam?.id,
+          mandalamName: mandalam?.name || '',
+          districtId: district?.id,
+          districtName: district?.name || '',
+        };
+      })
+      .filter((r) => {
+        if (filterDistrictId && r.districtId !== filterDistrictId) return false;
+        if (filterMandalamId && r.mandalamId !== filterMandalamId) return false;
+        return true;
+      });
 
     return rows.sort((a, b) => {
       if (sortBy === 'count') {
@@ -46,7 +65,24 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
       }
       return a.name.localeCompare(b.name);
     });
-  }, [hierarchy, sortBy]);
+  }, [hierarchy, sortBy, filterDistrictId, filterMandalamId]);
+
+  const headerScopeLabel = useMemo(() => {
+    if (customTitle.trim()) return customTitle.trim();
+    const districts = Array.from(new Set(cityRows.map((r) => r.districtName).filter(Boolean)));
+    const mandalams = Array.from(new Set(cityRows.map((r) => r.mandalamName).filter(Boolean)));
+    const panchayats = Array.from(new Set(cityRows.map((r) => r.panchayatName).filter(Boolean)));
+
+    const parts: string[] = [];
+    if (panchayats.length === 1) parts.push(panchayats[0]);
+    if (mandalams.length === 1) parts.push(`${mandalams[0]} Mandalam`);
+    if (districts.length === 1) parts.push(`${districts[0]} District`);
+
+    if (parts.length > 0) return parts.join(' · ');
+    if (districts.length > 1) return districts.join(', ');
+    if (hierarchy.districts.length === 1) return `${hierarchy.districts[0].name} District`;
+    return 'All Areas';
+  }, [cityRows, customTitle, hierarchy.districts]);
 
   if (!open) return null;
 
@@ -65,12 +101,8 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
         : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4';
 
   const handleCopyText = async () => {
-    const lines = cityRows.map(
-      (c, idx) => `${idx + 1}. ${c.name} (${c.mandalamName || c.districtName}): ${c.donorCount}`,
-    );
-    await navigator.clipboard.writeText(
-      `BloodLink Area-wise Registrations (${todayLabel})\nTotal: ${totalRegistered} across ${cityRows.length} areas\n\n${lines.join('\n')}`,
-    );
+    const lines = cityRows.map((c) => `${c.name}: ${c.donorCount}`);
+    await navigator.clipboard.writeText(lines.join('\n'));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -81,6 +113,53 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
         {/* Controls Bar (outside the screenshot card for clean capture) */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-white">
           <div className="flex flex-wrap items-center gap-2">
+            {hierarchy.districts.length > 1 && (
+              <select
+                value={filterDistrictId}
+                onChange={(e) => {
+                  setFilterDistrictId(e.target.value ? Number(e.target.value) : '');
+                  setFilterMandalamId('');
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/20 outline-none"
+              >
+                <option value="" className="text-slate-900">
+                  All Districts
+                </option>
+                {hierarchy.districts.map((d) => (
+                  <option key={d.id} value={d.id} className="text-slate-900">
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {availableMandalams.length > 1 && (
+              <select
+                value={filterMandalamId}
+                onChange={(e) =>
+                  setFilterMandalamId(e.target.value ? Number(e.target.value) : '')
+                }
+                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/20 outline-none"
+              >
+                <option value="" className="text-slate-900">
+                  All Mandalams
+                </option>
+                {availableMandalams.map((m) => (
+                  <option key={m.id} value={m.id} className="text-slate-900">
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <input
+              type="text"
+              value={customTitle}
+              onChange={(e) => setCustomTitle(e.target.value)}
+              placeholder="Custom heading (optional)..."
+              className="px-2.5 py-1.5 rounded-xl bg-white/15 placeholder:text-white/65 text-white text-xs font-medium border border-white/20 outline-none w-44"
+            />
+
             <button
               type="button"
               onClick={() => setSortBy((prev) => (prev === 'count' ? 'name' : 'count'))}
@@ -94,7 +173,7 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
               onClick={() => setShowLocationSub((prev) => !prev)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold cursor-pointer"
             >
-              {showLocationSub ? 'Hide Location Labels' : 'Show Location Labels'}
+              {showLocationSub ? 'Hide Sub-Area' : 'Show Sub-Area'}
             </button>
             <button
               type="button"
@@ -102,7 +181,11 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
               disabled={cityRows.length === 0}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-xs font-semibold cursor-pointer"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? (
+                <Check className="w-3.5 h-3.5 text-emerald-300" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
               {copied ? 'Copied' : 'Copy Text'}
             </button>
           </div>
@@ -121,11 +204,15 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
         <div className="rounded-3xl overflow-hidden bg-white shadow-2xl border border-slate-200">
           {/* Branded Header */}
           <div className="bg-gradient-to-r from-red-700 via-red-600 to-rose-600 px-6 py-5 text-white flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
+            <div className="flex items-center gap-3.5 min-w-0">
               <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
                 <Droplets className="w-6 h-6 text-white" />
               </div>
-              <div>
+              <div className="min-w-0">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/20 text-[11px] font-bold tracking-wide text-white mb-1">
+                  <MapPin className="w-3 h-3 shrink-0" />
+                  <span>{headerScopeLabel}</span>
+                </div>
                 <h2 className="text-xl font-extrabold tracking-tight leading-tight">
                   BloodLink · Area Registrations
                 </h2>
@@ -151,7 +238,7 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
             </div>
           </div>
 
-          {/* All Cities Grid */}
+          {/* All Areas Grid */}
           <div className="p-5 sm:p-6 bg-slate-50/70">
             {cityRows.length === 0 ? (
               <div className="text-center py-10 text-sm text-slate-500">
@@ -166,9 +253,11 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                          <h3 className="text-sm font-bold text-slate-900 truncate">{city.name}</h3>
+                        <div className="flex items-start gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-red-500 shrink-0 mt-0.5" />
+                          <h3 className="text-sm font-bold text-slate-900 leading-snug break-words">
+                            {city.name}
+                          </h3>
                         </div>
                         {showLocationSub && (
                           <p className="text-[11px] text-slate-500 truncate mt-0.5">

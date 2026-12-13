@@ -66,7 +66,7 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
     try {
       const res = await api.importDonors(selectedFile, defaultCityId);
       setResult(res);
-      if (res.created_count > 0) {
+      if (res.created_count > 0 || res.updated_count > 0) {
         onImported();
       }
     } catch (err) {
@@ -104,7 +104,7 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                   1. Download Sample File & Format Guide
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Includes sample rows and valid Areas inside your scope (up to 5,000 donors per upload).
+                  Includes sample rows and valid Areas inside your scope (up to 5,000 donors per upload). Existing mobile numbers are automatically updated with new fields like House Name or DOB.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -256,8 +256,16 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
               <div className="flex flex-wrap items-center gap-3 text-sm">
                 <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700">
                   <CheckCircle2 className="w-4 h-4" />
-                  {result.created_count} imported
+                  {result.created_count} created
                 </span>
+                {result.updated_count > 0 && (
+                  <>
+                    <span className="text-slate-400">·</span>
+                    <span className="font-bold text-blue-700">
+                      {result.updated_count} updated
+                    </span>
+                  </>
+                )}
                 <span className="text-slate-400">·</span>
                 <span className="text-slate-600">Total rows: {result.total_rows}</span>
                 {result.skipped_count > 0 && (
