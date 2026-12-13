@@ -469,3 +469,36 @@ def test_duplicate_phone_restriction(client: TestClient):
     assert imp_json["skipped_count"] == 2
     assert "already registered" in imp_json["errors"][0]["reason"].lower()
     assert "repeated in this file" in imp_json["errors"][1]["reason"].lower()
+
+
+def test_delete_location_units_and_permissions(client: TestClient):
+    ctx = setup_hierarchy_and_users(client)
+    sa_headers = ctx["sa_headers"]
+    dist_headers = auth_header(client, "dist_mlp", "password123")
+    mand_headers = auth_header(client, "mand_tirur", "password123")
+    panch_headers = auth_header(client, "panch_tirur", "password123")
+
+    # Area coord cannot delete an Area
+    city_headers = auth_header(client, "city_tirurtown", "password123")
+    assert client.delete(f"/api/org/cities/{ctx['c_tirur']}", headers=city_headers).status_code == 403
+
+    # Panchayat coord cannot delete Panchayat or Mandalam, can delete Area inside own Panchayat
+    assert client.delete(f"/api/org/panchayats/{ctx['p_tirur']}", headers=panch_headers).status_code == 403
+    assert client.delete(f"/api/org/cities/{ctx['c_payyan']}", headers=panch_headers).status_code == 200
+
+    # Mandalam coord cannot delete Mandalam or District, nor Area in another Mandalam, can delete own Panchayat
+    assert client.delete(f"/api/org/mandalams/{ctx['m_tirur']}", headers=mand_headers).status_code == 403
+    assert client.delete(f"/api/org/cities/{ctx['c_pmna']}", headers=mand_headers).status_code == 403
+    assert client.delete(f"/api/org/panchayats/{ctx['p_tirur']}", headers=mand_headers).status_code == 200
+
+    # District admin cannot delete District, can delete Mandalam in District
+    assert client.delete(f"/api/org/districts/{ctx['d_id']}", headers=dist_headers).status_code == 403
+    assert client.delete(f"/api/org/mandalams/{ctx['m_pmna']}", headers=dist_headers).status_code == 200
+
+    # Super Admin can delete entire District cleanly (cascades remaining units)
+    assert client.delete(f"/api/org/districts/{ctx['d_id']}", headers=sa_headers).status_code == 200
+    org = client.get("/api/org/hierarchy", headers=sa_headers).json()
+    assert org["districts"] == []
+    assert org["mandalams"] == []
+    assert org["panchayats"] == []
+    assert org["cities"] == []

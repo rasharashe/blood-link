@@ -214,6 +214,26 @@ export const api = {
       },
     ),
 
+  deleteDistrict: (id: number) =>
+    request<{ message: string }>(`/api/org/districts/${id}`, {
+      method: 'DELETE',
+    }),
+
+  deleteMandalam: (id: number) =>
+    request<{ message: string }>(`/api/org/mandalams/${id}`, {
+      method: 'DELETE',
+    }),
+
+  deletePanchayat: (id: number) =>
+    request<{ message: string }>(`/api/org/panchayats/${id}`, {
+      method: 'DELETE',
+    }),
+
+  deleteCity: (id: number) =>
+    request<{ message: string }>(`/api/org/cities/${id}`, {
+      method: 'DELETE',
+    }),
+
   listUsers: (params?: {
     q?: string;
     role?: string;

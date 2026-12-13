@@ -851,6 +851,97 @@ def create_city(
     return dict(row)
 
 
+@app.delete("/api/org/districts/{district_id}")
+def delete_district(
+    district_id: int,
+    current_user: UserOut = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if current_user.role != "super_admin":
+        raise HTTPException(403, "Only Super Admin can delete Districts")
+    row = conn.execute("SELECT id, name FROM districts WHERE id = ?", (district_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "District not found")
+    conn.execute("DELETE FROM districts WHERE id = ?", (district_id,))
+    return {"message": f"District '{row['name']}' deleted"}
+
+
+@app.delete("/api/org/mandalams/{mandalam_id}")
+def delete_mandalam(
+    mandalam_id: int,
+    current_user: UserOut = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if current_user.role not in ("super_admin", "district_admin"):
+        raise HTTPException(403, "Only Super Admin or District Admins can delete Mandalams")
+    row = conn.execute(
+        "SELECT id, name, district_id FROM mandalams WHERE id = ?", (mandalam_id,)
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "Mandalam not found")
+    if current_user.role != "super_admin" and row["district_id"] != current_user.scope.district_id:
+        raise HTTPException(403, "Cannot delete Mandalam outside your District")
+    conn.execute("DELETE FROM mandalams WHERE id = ?", (mandalam_id,))
+    return {"message": f"Mandalam '{row['name']}' deleted"}
+
+
+@app.delete("/api/org/panchayats/{panchayat_id}")
+def delete_panchayat(
+    panchayat_id: int,
+    current_user: UserOut = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if current_user.role not in ("super_admin", "district_admin", "mandalam_coord"):
+        raise HTTPException(403, "Only Super Admin, District Admins, or Mandalam Coordinators can delete Panchayats")
+    row = conn.execute(
+        """
+        SELECT p.id, p.name, p.mandalam_id, m.district_id
+        FROM panchayats p
+        JOIN mandalams m ON m.id = p.mandalam_id
+        WHERE p.id = ?
+        """,
+        (panchayat_id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "Panchayat not found")
+    if current_user.role != "super_admin" and row["district_id"] != current_user.scope.district_id:
+        raise HTTPException(403, "Cannot delete Panchayat outside your District")
+    if current_user.role == "mandalam_coord" and row["mandalam_id"] != current_user.scope.mandalam_id:
+        raise HTTPException(403, "Cannot delete Panchayat outside your assigned Mandalam")
+    conn.execute("DELETE FROM panchayats WHERE id = ?", (panchayat_id,))
+    return {"message": f"Panchayat '{row['name']}' deleted"}
+
+
+@app.delete("/api/org/cities/{city_id}")
+def delete_city(
+    city_id: int,
+    current_user: UserOut = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if current_user.role == "city_coord":
+        raise HTTPException(403, "Area coordinators cannot delete Areas")
+    row = conn.execute(
+        """
+        SELECT c.id, c.name, c.panchayat_id, p.mandalam_id, m.district_id
+        FROM cities c
+        JOIN panchayats p ON p.id = c.panchayat_id
+        JOIN mandalams m ON m.id = p.mandalam_id
+        WHERE c.id = ?
+        """,
+        (city_id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "Area not found")
+    if current_user.role != "super_admin" and row["district_id"] != current_user.scope.district_id:
+        raise HTTPException(403, "Cannot delete Area outside your District")
+    if current_user.role == "mandalam_coord" and row["mandalam_id"] != current_user.scope.mandalam_id:
+        raise HTTPException(403, "Cannot delete Area outside your assigned Mandalam")
+    if current_user.role == "panchayat_coord" and row["panchayat_id"] != current_user.scope.panchayat_id:
+        raise HTTPException(403, "Cannot delete Area outside your assigned Panchayat")
+    conn.execute("DELETE FROM cities WHERE id = ?", (city_id,))
+    return {"message": f"Area '{row['name']}' deleted"}
+
+
 # ---------------- USER & COORDINATOR MANAGEMENT ----------------
 
 
