@@ -45,7 +45,7 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
     setCreateMissingAreas(false);
     setDefaultPanchayatId(
       user.scope.panchayat_id ??
-        (hierarchy.panchayats.length === 1 ? hierarchy.panchayats[0].id : ''),
+      (hierarchy.panchayats.length === 1 ? hierarchy.panchayats[0].id : ''),
     );
   }, [open, user.scope.city_id, user.scope.panchayat_id, hierarchy.panchayats]);
 
