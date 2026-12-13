@@ -87,6 +87,7 @@ def _donor_row_to_out(row: sqlite3.Row) -> DonorOut:
         date_of_birth=dob,
         age=calculated_age,
         gender=row["gender"],
+        house_name=row["house_name"] or "",
         city_id=row["city_id"],
         city_name=row["city_name"],
         panchayat_id=row["panchayat_id"],
@@ -293,8 +294,8 @@ def list_donors(
 
     if q and q.strip():
         like_term = f"%{q.strip()}%"
-        clauses.append("(dn.full_name LIKE ? OR dn.phone LIKE ? OR dn.address_note LIKE ? OR c.name LIKE ?)")
-        params.extend([like_term, like_term, like_term, like_term])
+        clauses.append("(dn.full_name LIKE ? OR dn.house_name LIKE ? OR dn.phone LIKE ? OR dn.address_note LIKE ? OR c.name LIKE ?)")
+        params.extend([like_term, like_term, like_term, like_term, like_term])
 
     where_sql = " AND ".join(clauses)
     rows = conn.execute(
@@ -431,8 +432,8 @@ def create_donor(
             """
             INSERT INTO donors (
                 full_name, blood_group, phone, phone_normalized, whatsapp, date_of_birth, age, gender,
-                city_id, address_note, last_donated_date, is_available, notes, added_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                house_name, city_id, address_note, last_donated_date, is_available, notes, added_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.full_name.strip(),
@@ -443,6 +444,7 @@ def create_donor(
                 payload.date_of_birth,
                 computed_age,
                 payload.gender,
+                payload.house_name.strip(),
                 payload.city_id,
                 payload.address_note.strip(),
                 payload.last_donated_date,
@@ -500,6 +502,7 @@ def update_donor(
     date_of_birth = data.get("date_of_birth") or existing["date_of_birth"]
     age = compute_age(date_of_birth) if date_of_birth else existing["age"]
     gender = data.get("gender", existing["gender"])
+    house_name = (data.get("house_name") if data.get("house_name") is not None else (existing["house_name"] or "")).strip()
     address_note = data.get("address_note", existing["address_note"] or "").strip()
     last_donated_date = data.get("last_donated_date", existing["last_donated_date"])
     is_available = int(data["is_available"]) if "is_available" in data else existing["is_available"]
@@ -510,7 +513,7 @@ def update_donor(
             """
             UPDATE donors SET
                 full_name = ?, blood_group = ?, phone = ?, phone_normalized = ?, whatsapp = ?, date_of_birth = ?, age = ?, gender = ?,
-                city_id = ?, address_note = ?, last_donated_date = ?, is_available = ?, notes = ?,
+                house_name = ?, city_id = ?, address_note = ?, last_donated_date = ?, is_available = ?, notes = ?,
                 updated_at = datetime('now')
             WHERE id = ?
             """,
@@ -523,6 +526,7 @@ def update_donor(
                 date_of_birth,
                 age,
                 gender,
+                house_name,
                 new_city_id,
                 address_note,
                 last_donated_date,

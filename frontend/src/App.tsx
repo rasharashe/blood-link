@@ -189,7 +189,7 @@ export function App() {
 
     const lines = list.map(
       (d, idx) =>
-        `${idx + 1}. ${d.full_name} [${d.blood_group}] - ${d.phone} (${d.city_name}, ${d.panchayat_name})`,
+        `${idx + 1}. ${d.full_name}${d.house_name ? ` (${d.house_name})` : ''} [${d.blood_group}] - ${d.phone} (${d.city_name}, ${d.panchayat_name})`,
     );
     const header = `BloodLink Donors (${selectedBg || 'All Groups'}) - ${scopeBreadcrumb}`;
     await navigator.clipboard.writeText(`${header}\n${lines.join('\n')}`);
@@ -448,7 +448,7 @@ export function App() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search donor name, phone, or area landmark..."
+                    placeholder="Search donor name, house name, phone, or landmark..."
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-red-500"
                   />
                 </div>

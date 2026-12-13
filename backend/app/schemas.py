@@ -116,6 +116,7 @@ class DonorBase(BaseModel):
     whatsapp: Optional[str] = Field(default=None, max_length=20)
     date_of_birth: str
     gender: GenderType = "Male"
+    house_name: str = Field(default="", max_length=150)
     city_id: int
     address_note: str = Field(default="", max_length=200)
     last_donated_date: Optional[str] = None
@@ -156,6 +157,7 @@ class DonorUpdate(BaseModel):
     whatsapp: Optional[str] = Field(default=None, max_length=20)
     date_of_birth: Optional[str] = None
     gender: Optional[GenderType] = None
+    house_name: Optional[str] = Field(default=None, max_length=150)
     city_id: Optional[int] = None
     address_note: Optional[str] = Field(default=None, max_length=200)
     last_donated_date: Optional[str] = None
@@ -216,6 +218,7 @@ class DonorOut(BaseModel):
     date_of_birth: str
     age: int
     gender: GenderType
+    house_name: str
     city_id: int
     city_name: str
     panchayat_id: int

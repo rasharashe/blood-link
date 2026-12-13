@@ -288,7 +288,7 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
     city_headers = auth_header(client, "city_tirurtown", "password123")
     sa_headers = ctx["sa_headers"]
 
-    # Create donor with date_of_birth and verify auto-calculated age
+    # Create donor with date_of_birth + house_name and verify auto-calculated age & search
     created = client.post(
         "/api/donors",
         headers=city_headers,
@@ -298,6 +298,7 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
             "phone": "9847555111",
             "date_of_birth": "1999-01-10",
             "gender": "Male",
+            "house_name": "Rose Villa",
             "city_id": ctx["c_tirur"],
             "address_note": "Near Bus Stand",
             "is_available": True,
@@ -306,8 +307,15 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
     assert created.status_code == 201
     donor = created.json()
     assert donor["date_of_birth"] == "1999-01-10"
+    assert donor["house_name"] == "Rose Villa"
     assert donor["age"] >= 26
     assert donor["can_donate_now"] is True
+
+    # Search by house_name finds donor
+    search_house = client.get("/api/donors?q=Rose Villa", headers=city_headers)
+    assert search_house.status_code == 200
+    assert len(search_house.json()) == 1
+    assert search_house.json()[0]["id"] == donor["id"]
 
     # Under-18 donor rejected
     assert (

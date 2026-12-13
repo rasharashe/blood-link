@@ -50,6 +50,7 @@ export interface Donor {
   date_of_birth: string;
   age: number;
   gender: GenderType;
+  house_name: string;
   city_id: number;
   city_name: string;
   panchayat_id: number;

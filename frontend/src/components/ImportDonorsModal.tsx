@@ -155,6 +155,9 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                 <div className="font-semibold text-slate-700">Optional Columns</div>
                 <ul className="text-slate-600 space-y-0.5">
                   <li>
+                    <code className="font-semibold text-slate-800">house_name</code> — Donor&apos;s house name
+                  </li>
+                  <li>
                     <code className="font-semibold text-slate-800">gender</code> — Male / Female / Other
                   </li>
                   <li>

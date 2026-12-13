@@ -133,6 +133,7 @@ export const api = {
     whatsapp?: string;
     date_of_birth: string;
     gender: GenderType;
+    house_name?: string;
     city_id: number;
     address_note: string;
     last_donated_date: string | null;
@@ -153,6 +154,7 @@ export const api = {
       whatsapp: string;
       date_of_birth: string;
       gender: GenderType;
+      house_name: string;
       city_id: number;
       address_note: string;
       last_donated_date: string | null;

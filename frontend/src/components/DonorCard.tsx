@@ -3,6 +3,7 @@ import {
   CalendarCheck,
   CheckCircle2,
   Clock,
+  Home,
   MapPin,
   MessageCircle,
   Pencil,
@@ -53,6 +54,12 @@ export const DonorCard: React.FC<DonorCardProps> = ({
           </div>
           <div className="min-w-0">
             <h3 className="font-semibold text-slate-900 truncate">{donor.full_name}</h3>
+            {donor.house_name && (
+              <p className="flex items-center gap-1 text-xs font-medium text-slate-700 truncate mt-0.5">
+                <Home className="w-3 h-3 text-slate-400 shrink-0" />
+                <span className="truncate">{donor.house_name}</span>
+              </p>
+            )}
             <p className="text-xs text-slate-500 mt-0.5">
               {donor.age} yrs · {donor.gender} · <span className="font-medium text-slate-700">{donor.phone}</span>
             </p>

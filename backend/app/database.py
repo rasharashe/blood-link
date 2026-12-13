@@ -95,6 +95,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 date_of_birth TEXT NOT NULL,
                 age INTEGER NOT NULL CHECK (age >= 18 AND age <= 65),
                 gender TEXT NOT NULL DEFAULT 'Male' CHECK (gender IN ('Male', 'Female', 'Other')),
+                house_name TEXT DEFAULT '',
                 city_id INTEGER NOT NULL REFERENCES cities(id) ON DELETE CASCADE,
                 address_note TEXT DEFAULT '',
                 last_donated_date TEXT,
@@ -126,6 +127,9 @@ def init_db(db_path: Path = DB_PATH) -> None:
 
         if "phone_normalized" not in cols:
             conn.execute("ALTER TABLE donors ADD COLUMN phone_normalized TEXT")
+
+        if "house_name" not in cols:
+            conn.execute("ALTER TABLE donors ADD COLUMN house_name TEXT DEFAULT ''")
 
         missing_phone_rows = conn.execute(
             "SELECT id, phone FROM donors WHERE phone_normalized IS NULL OR phone_normalized = ''"

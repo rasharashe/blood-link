@@ -19,6 +19,7 @@ TEMPLATE_COLUMNS = [
     "phone",
     "date_of_birth",
     "gender",
+    "house_name",
     "area",
     "panchayat",
     "whatsapp",
@@ -39,6 +40,7 @@ HEADER_ALIASES = {
     "bg": "blood_group",
     "phone": "phone",
     "mobile": "phone",
+    "mobile_number": "phone",
     "phone_number": "phone",
     "contact": "phone",
     "contact_number": "phone",
@@ -50,6 +52,10 @@ HEADER_ALIASES = {
     "age": "age",
     "gender": "gender",
     "sex": "gender",
+    "house_name": "house_name",
+    "house": "house_name",
+    "home_name": "house_name",
+    "house_no": "house_name",
     "city": "city",
     "city_name": "city",
     "area": "city",
@@ -224,9 +230,9 @@ def _sample_rows_for_user(scoped_cities: List[sqlite3.Row]) -> List[List[object]
     panch2 = c2["panchayat_name"] if c2 else panch1
 
     return [
-        ["Arjun Menon", "O+", "9847123456", "2000-05-14", "Male", city1, panch1, "9847123456", "Near Bus Stand", "", "Yes", "Available evenings"],
-        ["Fathima N", "A+", "9847123457", "2002-09-21", "Female", city2, panch2, "", "Main Road", "2025-08-15", "Yes", ""],
-        ["Rahul Krishnan", "B-", "9847123458", "1994-03-08", "Male", city1, panch1, "9847123458", "Ward 5", "", "No", "Travelling this week"],
+        ["Arjun Menon", "O+", "9847123456", "2000-05-14", "Male", "Green Villa", city1, panch1, "9847123456", "Near Bus Stand", "", "Yes", "Available evenings"],
+        ["Fathima N", "A+", "9847123457", "2002-09-21", "Female", "Darul Aman", city2, panch2, "", "Main Road", "2025-08-15", "Yes", ""],
+        ["Rahul Krishnan", "B-", "9847123458", "1994-03-08", "Male", "Sree Nilayam", city1, panch1, "9847123458", "Ward 5", "", "No", "Travelling this week"],
     ]
 
 
@@ -259,7 +265,7 @@ def generate_sample_xlsx(conn: sqlite3.Connection, user: UserOut) -> bytes:
     for row in _sample_rows_for_user(scoped_cities):
         ws.append(row)
 
-    widths = [20, 14, 15, 15, 10, 20, 22, 15, 22, 18, 13, 24]
+    widths = [20, 14, 15, 15, 10, 20, 20, 22, 15, 22, 18, 13, 24]
     for idx, w in enumerate(widths, start=1):
         col_letter = ws.cell(row=1, column=idx).column_letter
         ws.column_dimensions[col_letter].width = w
@@ -278,6 +284,7 @@ def generate_sample_xlsx(conn: sqlite3.Connection, user: UserOut) -> bytes:
         ["phone", "Required", "Phone number (7-20 digits)"],
         ["date_of_birth", "Required", "YYYY-MM-DD or DD-MM-YYYY (donor age must be 18-65; fallback: age column)"],
         ["gender", "Optional", "Male, Female, or Other (defaults to Male)"],
+        ["house_name", "Optional", "Donor's House Name"],
         ["area", "Required (or Default Area)", "Exact Area name from your scope (see list below; 'city' header also accepted)"],
         ["panchayat", "Optional", "Helpful if two Panchayats share the same Area name"],
         ["whatsapp", "Optional", "Defaults to phone number if left blank"],
@@ -477,6 +484,7 @@ def import_donors_from_file(
                 raise ValueError("Missing 'area' (or select a Default Area before uploading)")
 
             whatsapp = _cell_to_str(data.get("whatsapp")) or phone
+            house_name = _cell_to_str(data.get("house_name"))[:150]
             address_note = _cell_to_str(data.get("address_note"))[:200]
             notes = _cell_to_str(data.get("notes"))[:300]
 
@@ -490,6 +498,7 @@ def import_donors_from_file(
                     dob_str,
                     age,
                     gender,
+                    house_name,
                     target_city_id,
                     address_note,
                     last_donated_date,
@@ -506,8 +515,8 @@ def import_donors_from_file(
             """
             INSERT INTO donors (
                 full_name, blood_group, phone, phone_normalized, whatsapp, date_of_birth, age, gender,
-                city_id, address_note, last_donated_date, is_available, notes, added_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                house_name, city_id, address_note, last_donated_date, is_available, notes, added_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             to_insert,
         )

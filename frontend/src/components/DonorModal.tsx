@@ -33,6 +33,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
   const [whatsapp, setWhatsapp] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('2000-01-01');
   const [gender, setGender] = useState<GenderType>('Male');
+  const [houseName, setHouseName] = useState('');
   const [districtId, setDistrictId] = useState<number | ''>('');
   const [mandalamId, setMandalamId] = useState<number | ''>('');
   const [panchayatId, setPanchayatId] = useState<number | ''>('');
@@ -54,6 +55,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
       setWhatsapp(editingDonor.whatsapp || '');
       setDateOfBirth(editingDonor.date_of_birth || '2000-01-01');
       setGender(editingDonor.gender);
+      setHouseName(editingDonor.house_name || '');
       setDistrictId(editingDonor.district_id);
       setMandalamId(editingDonor.mandalam_id);
       setPanchayatId(editingDonor.panchayat_id);
@@ -69,6 +71,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
       setWhatsapp('');
       setDateOfBirth('2000-01-01');
       setGender('Male');
+      setHouseName('');
       const defaultDistrict = user.scope.district_id ?? hierarchy.districts[0]?.id ?? '';
       const defaultMandalam =
         user.scope.mandalam_id ??
@@ -143,6 +146,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
         whatsapp: whatsapp.trim() || undefined,
         date_of_birth: dateOfBirth,
         gender,
+        house_name: houseName.trim(),
         city_id: Number(cityId),
         address_note: addressNote.trim(),
         last_donated_date: lastDonatedDate || null,
@@ -181,7 +185,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name *</label>
               <input
                 type="text"
@@ -189,6 +193,17 @@ export const DonorModal: React.FC<DonorModalProps> = ({
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Donor full name"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-red-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">House Name</label>
+              <input
+                type="text"
+                value={houseName}
+                onChange={(e) => setHouseName(e.target.value)}
+                placeholder="e.g., Green Villa / House name"
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-red-500"
               />
             </div>
