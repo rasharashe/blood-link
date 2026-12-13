@@ -41,8 +41,8 @@ def compute_age(date_of_birth: str) -> int:
 def validate_dob(value: str) -> str:
     parsed = date.fromisoformat(value)
     age = compute_age(parsed.isoformat())
-    if age < 18 or age > 65:
-        raise ValueError("Donor age calculated from Date of Birth must be between 18 and 65")
+    if age < 0 or age > 100:
+        raise ValueError("Donor age calculated from Date of Birth must be between 0 and 100")
     return parsed.isoformat()
 
 

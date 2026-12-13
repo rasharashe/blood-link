@@ -317,16 +317,31 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
     assert len(search_house.json()) == 1
     assert search_house.json()[0]["id"] == donor["id"]
 
-    # Under-18 donor rejected
+    # Under-18 donor allowed, future DOB rejected
+    under_18 = client.post(
+        "/api/donors",
+        headers=city_headers,
+        json={
+            "full_name": "Junior Donor",
+            "blood_group": "O+",
+            "phone": "9847555112",
+            "date_of_birth": f"{date.today().year - 16}-01-01",
+            "gender": "Male",
+            "city_id": ctx["c_tirur"],
+        },
+    )
+    assert under_18.status_code == 201
+    assert under_18.json()["age"] < 18
+
     assert (
         client.post(
             "/api/donors",
             headers=city_headers,
             json={
-                "full_name": "Minor Donor",
+                "full_name": "Future DOB",
                 "blood_group": "O+",
-                "phone": "9847555112",
-                "date_of_birth": f"{date.today().year - 16}-01-01",
+                "phone": "9847555113",
+                "date_of_birth": f"{date.today().year + 1}-01-01",
                 "gender": "Male",
                 "city_id": ctx["c_tirur"],
             },
@@ -371,7 +386,7 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
     )
     assert import_resp.status_code == 200
     assert import_resp.json()["created_count"] == 1000
-    assert len(client.get("/api/donors", headers=sa_headers).json()) == 1001
+    assert len(client.get("/api/donors", headers=sa_headers).json()) == 1002
 
 
 def test_duplicate_phone_restriction(client: TestClient):
@@ -546,3 +561,19 @@ def test_delete_location_units_and_permissions(client: TestClient):
     assert org["mandalams"] == []
     assert org["panchayats"] == []
     assert org["cities"] == []
+
+
+def test_health_and_postgres_sql_translator(client: TestClient):
+    from app.database import translate_sql_for_postgres
+
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+    assert health.json()["database"] == "sqlite"
+
+    translated = translate_sql_for_postgres(
+        "UPDATE donors SET notes = 'keep ? LIKE literal', updated_at = datetime('now') WHERE full_name LIKE ? AND id = ?"
+    )
+    assert "'keep ? LIKE literal'" in translated
+    assert "ILIKE %s AND id = %s" in translated
+    assert "to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')" in translated

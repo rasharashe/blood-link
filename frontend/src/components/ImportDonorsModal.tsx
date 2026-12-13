@@ -143,7 +143,7 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                     <code className="font-semibold text-slate-800">phone</code> — Mobile number (7–20 digits)
                   </li>
                   <li>
-                    <code className="font-semibold text-slate-800">date_of_birth</code> — YYYY-MM-DD (age 18–65; or fallback <code className="font-semibold text-slate-800">age</code>)
+                    <code className="font-semibold text-slate-800">date_of_birth</code> — YYYY-MM-DD (or fallback <code className="font-semibold text-slate-800">age</code>)
                   </li>
                   <li>
                     <code className="font-semibold text-slate-800">area</code> — Area name (or pick Default Area below)

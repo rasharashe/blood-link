@@ -1,6 +1,5 @@
 import csv
 import io
-import sqlite3
 from datetime import date, datetime
 from typing import Dict, List, Optional, Tuple
 
@@ -9,6 +8,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from .auth import verify_city_in_scope
+from .database import DBConnection, DBRow
 from .schemas import BLOOD_GROUPS, UserOut, compute_age, normalize_phone
 
 MAX_IMPORT_ROWS = 5000
@@ -151,7 +151,7 @@ def _parse_gender(val: object) -> str:
     raise ValueError(f"Invalid gender '{s}' (use Male, Female, or Other)")
 
 
-def _get_scoped_cities(conn: sqlite3.Connection, user: UserOut) -> List[sqlite3.Row]:
+def _get_scoped_cities(conn: DBConnection, user: UserOut) -> List[DBRow]:
     if user.role == "super_admin":
         return conn.execute(
             """
@@ -221,7 +221,7 @@ def _get_scoped_cities(conn: sqlite3.Connection, user: UserOut) -> List[sqlite3.
     ).fetchall()
 
 
-def _sample_rows_for_user(scoped_cities: List[sqlite3.Row]) -> List[List[object]]:
+def _sample_rows_for_user(scoped_cities: List[DBRow]) -> List[List[object]]:
     c1 = scoped_cities[0] if scoped_cities else None
     c2 = scoped_cities[1] if len(scoped_cities) > 1 else c1
     city1 = c1["city_name"] if c1 else "Tirur Town"
@@ -236,7 +236,7 @@ def _sample_rows_for_user(scoped_cities: List[sqlite3.Row]) -> List[List[object]
     ]
 
 
-def generate_sample_csv(conn: sqlite3.Connection, user: UserOut) -> bytes:
+def generate_sample_csv(conn: DBConnection, user: UserOut) -> bytes:
     scoped_cities = _get_scoped_cities(conn, user)
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -246,7 +246,7 @@ def generate_sample_csv(conn: sqlite3.Connection, user: UserOut) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
-def generate_sample_xlsx(conn: sqlite3.Connection, user: UserOut) -> bytes:
+def generate_sample_xlsx(conn: DBConnection, user: UserOut) -> bytes:
     scoped_cities = _get_scoped_cities(conn, user)
     wb = Workbook()
     ws = wb.active
@@ -282,7 +282,7 @@ def generate_sample_xlsx(conn: sqlite3.Connection, user: UserOut) -> bytes:
         ["full_name", "Required", "Donor's full name (min 2 chars)"],
         ["blood_group", "Required", "One of: A+, A-, B+, B-, AB+, AB-, O+, O-"],
         ["phone", "Required", "Phone number (7-20 digits)"],
-        ["date_of_birth", "Required", "YYYY-MM-DD or DD-MM-YYYY (donor age must be 18-65; fallback: age column)"],
+        ["date_of_birth", "Required", "YYYY-MM-DD or DD-MM-YYYY (donor age up to 100; under-18 allowed; fallback: age column)"],
         ["gender", "Optional", "Male, Female, or Other (defaults to Male)"],
         ["house_name", "Optional", "Donor's House Name"],
         ["area", "Required (or Default Area)", "Exact Area name from your scope (see list below; 'city' header also accepted)"],
@@ -370,7 +370,7 @@ def _read_rows_from_file(filename: str, content: bytes) -> List[Tuple[int, Dict[
 
 
 def import_donors_from_file(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     user: UserOut,
     filename: str,
     content: bytes,
@@ -392,15 +392,15 @@ def import_donors_from_file(
 
     scoped_cities = _get_scoped_cities(conn, user)
     scoped_city_ids = {c["city_id"] for c in scoped_cities}
-    by_city_name: Dict[str, List[sqlite3.Row]] = {}
-    by_city_and_panchayat: Dict[Tuple[str, str], sqlite3.Row] = {}
+    by_city_name: Dict[str, List[DBRow]] = {}
+    by_city_and_panchayat: Dict[Tuple[str, str], DBRow] = {}
     for c in scoped_cities:
         cname = c["city_name"].strip().lower()
         pname = c["panchayat_name"].strip().lower()
         by_city_name.setdefault(cname, []).append(c)
         by_city_and_panchayat[(cname, pname)] = c
 
-    existing_by_phone: Dict[str, sqlite3.Row] = {
+    existing_by_phone: Dict[str, DBRow] = {
         normalize_phone(r["phone"]): r
         for r in conn.execute("SELECT * FROM donors").fetchall()
     }
@@ -482,17 +482,17 @@ def import_donors_from_file(
                 if raw_dob_str:
                     dob_str = _parse_date_value(raw_dob)
                     age = compute_age(dob_str)
-                    if age < 18 or age > 65:
+                    if age < 0 or age > 100:
                         raise ValueError(
-                            f"Calculated age {age} from date_of_birth '{dob_str}' must be between 18 and 65"
+                            f"Calculated age {age} from date_of_birth '{dob_str}' must be between 0 and 100"
                         )
                 elif raw_age:
                     try:
                         age = int(float(raw_age))
                     except ValueError:
                         raise ValueError(f"Invalid age '{raw_age}'")
-                    if age < 18 or age > 65:
-                        raise ValueError(f"Age {age} must be between 18 and 65")
+                    if age < 0 or age > 100:
+                        raise ValueError(f"Age {age} must be between 0 and 100")
                     dob_str = f"{date.today().year - age}-01-01"
                 else:
                     dob_str = existing["date_of_birth"]
@@ -549,9 +549,9 @@ def import_donors_from_file(
             if raw_dob_str:
                 dob_str = _parse_date_value(raw_dob)
                 age = compute_age(dob_str)
-                if age < 18 or age > 65:
+                if age < 0 or age > 100:
                     raise ValueError(
-                        f"Calculated age {age} from date_of_birth '{dob_str}' must be between 18 and 65"
+                        f"Calculated age {age} from date_of_birth '{dob_str}' must be between 0 and 100"
                     )
             else:
                 if not raw_age:
@@ -560,8 +560,8 @@ def import_donors_from_file(
                     age = int(float(raw_age))
                 except ValueError:
                     raise ValueError(f"Invalid age '{raw_age}'")
-                if age < 18 or age > 65:
-                    raise ValueError(f"Age {age} must be between 18 and 65")
+                if age < 0 or age > 100:
+                    raise ValueError(f"Age {age} must be between 0 and 100")
                 dob_str = f"{date.today().year - age}-01-01"
 
             gender = _parse_gender(raw_gender)

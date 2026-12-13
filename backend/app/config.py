@@ -5,6 +5,11 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
+_raw_db_url = os.getenv("DATABASE_URL", "").strip()
+if _raw_db_url.startswith("postgres://"):
+    _raw_db_url = "postgresql://" + _raw_db_url[len("postgres://") :]
+
+DATABASE_URL = _raw_db_url
 DB_PATH = Path(os.getenv("BLOODLINK_DB_PATH", str(BASE_DIR / "bloodlink.db")))
 SECRET_KEY = os.getenv("BLOODLINK_SECRET_KEY", "bloodlink-dev-secret-change-in-production-2026")
 ALGORITHM = "HS256"

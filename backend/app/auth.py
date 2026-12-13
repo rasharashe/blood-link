@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-import sqlite3
 
 import bcrypt
 import jwt
@@ -8,7 +7,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .config import ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, DB_PATH, SECRET_KEY
-from .database import get_connection
+from .database import DBConnection, DBRow, get_connection
 from .schemas import UserOut, UserScopeInfo
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -36,7 +35,7 @@ def create_access_token(user_id: int, role: str) -> str:
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
-def row_to_user_out(conn: sqlite3.Connection, row: sqlite3.Row) -> UserOut:
+def row_to_user_out(conn: DBConnection, row: DBRow) -> UserOut:
     if row["district_id"] is None:
         scope = UserScopeInfo()
     else:
@@ -92,7 +91,7 @@ def get_db():
 
 def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ) -> UserOut:
     if credentials is None or not credentials.credentials:
         raise HTTPException(
@@ -118,7 +117,7 @@ def get_current_user(
     return row_to_user_out(conn, row)
 
 
-def verify_city_in_scope(conn: sqlite3.Connection, user: UserOut, city_id: int) -> sqlite3.Row:
+def verify_city_in_scope(conn: DBConnection, user: UserOut, city_id: int) -> DBRow:
     city = conn.execute(
         """
         SELECT

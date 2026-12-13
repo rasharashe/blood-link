@@ -1,0 +1,27 @@
+.git
+.gitignore
+.DS_Store
+**/.DS_Store
+
+# Environment & local databases (never bake secrets or dev DB into image)
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+backend/*.db
+backend/*.sqlite3
+data/
+
+# Python caches & virtualenv
+backend/.venv
+backend/**/__pycache__
+backend/.pytest_cache
+*.pyc
+
+# Node & mobile build caches
+frontend/node_modules
+frontend/dist
+frontend/.vite
+frontend/tsconfig.tsbuildinfo
+frontend/android

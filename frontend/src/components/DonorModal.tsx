@@ -132,8 +132,8 @@ export const DonorModal: React.FC<DonorModalProps> = ({
       setError('Please select an Area');
       return;
     }
-    if (calculatedAge === null || calculatedAge < 18 || calculatedAge > 65) {
-      setError('Donor age calculated from Date of Birth must be between 18 and 65');
+    if (calculatedAge === null || calculatedAge < 0 || calculatedAge > 100) {
+      setError('Donor age calculated from Date of Birth must be between 0 and 100');
       return;
     }
     setSaving(true);
@@ -228,7 +228,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
                 <label className="block text-xs font-semibold text-slate-600">Date of Birth *</label>
                 {calculatedAge !== null && (
                   <span
-                    className={`text-[11px] font-semibold ${calculatedAge >= 18 && calculatedAge <= 65
+                    className={`text-[11px] font-semibold ${calculatedAge >= 0 && calculatedAge <= 100
                       ? 'text-emerald-700'
                       : 'text-red-600'
                       }`}

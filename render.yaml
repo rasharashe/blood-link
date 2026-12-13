@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: bloodlink
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: BLOODLINK_SECRET_KEY
+        generateValue: true
+      - key: SUPER_ADMIN_USERNAME
+        value: superadmin
+      - key: SUPER_ADMIN_PASSWORD
+        sync: false
+      - key: SUPER_ADMIN_FULL_NAME
+        value: Super Admin
+      - key: SUPER_ADMIN_PHONE
+        value: "9847000000"

@@ -1,0 +1,24 @@
+services:
+  bloodlink:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-8000}:8000"
+    environment:
+      PORT: "8000"
+      # If DATABASE_URL is set (e.g. Neon/Supabase Postgres), Postgres is used.
+      # Otherwise SQLite persists inside the named Docker volume below:
+      DATABASE_URL: "${DATABASE_URL:-}"
+      BLOODLINK_DB_PATH: "/app/data/bloodlink.db"
+      BLOODLINK_SECRET_KEY: "${BLOODLINK_SECRET_KEY:-bloodlink-change-this-in-production}"
+      SUPER_ADMIN_USERNAME: "${SUPER_ADMIN_USERNAME:-superadmin}"
+      SUPER_ADMIN_PASSWORD: "${SUPER_ADMIN_PASSWORD:-ChangeMe@2026}"
+      SUPER_ADMIN_FULL_NAME: "${SUPER_ADMIN_FULL_NAME:-Super Admin}"
+      SUPER_ADMIN_PHONE: "${SUPER_ADMIN_PHONE:-9847000000}"
+    volumes:
+      - bloodlink_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  bloodlink_data:

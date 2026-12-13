@@ -1,7 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
-import sqlite3
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile, status
@@ -20,7 +19,7 @@ from .auth import (
     verify_password,
 )
 from .config import DB_PATH, DONATION_COOLDOWN_DAYS
-from .database import init_db
+from .database import DBConnection, DBIntegrityError, DBRow, init_db, is_postgres
 from .schemas import (
     BLOOD_GROUPS,
     COMPATIBLE_DONORS,
@@ -72,7 +71,7 @@ app.add_middleware(
 )
 
 
-def _donor_row_to_out(row: sqlite3.Row) -> DonorOut:
+def _donor_row_to_out(row: DBRow) -> DonorOut:
     elig = compute_eligibility(
         row["last_donated_date"], bool(row["is_available"]), DONATION_COOLDOWN_DAYS
     )
@@ -126,7 +125,7 @@ DONOR_SELECT = """
 
 
 def _build_donor_scope_clause(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     user: UserOut,
     district_id: Optional[int] = None,
     mandalam_id: Optional[int] = None,
@@ -223,12 +222,17 @@ def _build_donor_scope_clause(
 
 
 @app.get("/api/health")
-def health():
-    return {"status": "ok", "service": "bloodlink-api"}
+def health(conn: DBConnection = Depends(get_db)):
+    conn.execute("SELECT 1").fetchone()
+    return {
+        "status": "ok",
+        "service": "bloodlink-api",
+        "database": "postgresql" if is_postgres(DB_PATH) else "sqlite",
+    }
 
 
 @app.post("/api/auth/login", response_model=LoginResponse)
-def login(payload: LoginRequest, conn: sqlite3.Connection = Depends(get_db)):
+def login(payload: LoginRequest, conn: DBConnection = Depends(get_db)):
     username = payload.username.strip().lower()
     row = conn.execute("SELECT * FROM users WHERE lower(username) = ?", (username,)).fetchone()
     if not row or not verify_password(payload.password, row["password_hash"]):
@@ -250,7 +254,7 @@ def get_me(current_user: UserOut = Depends(get_current_user)):
 def change_password(
     payload: ChangePasswordRequest,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (current_user.id,)).fetchone()
     if not verify_password(payload.current_password, row["password_hash"]):
@@ -276,7 +280,7 @@ def list_donors(
     city_id: Optional[int] = None,
     only_available: bool = False,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     clauses, params = _build_donor_scope_clause(
         conn, current_user, district_id, mandalam_id, panchayat_id, city_id
@@ -316,7 +320,7 @@ def donor_stats(
     panchayat_id: Optional[int] = None,
     city_id: Optional[int] = None,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     clauses, params = _build_donor_scope_clause(
         conn, current_user, district_id, mandalam_id, panchayat_id, city_id
@@ -370,7 +374,7 @@ def donor_stats(
 def download_import_template(
     format: str = Query(default="xlsx", pattern="^(xlsx|csv)$"),
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if format == "csv":
         data = generate_sample_csv(conn, current_user)
@@ -392,7 +396,7 @@ async def bulk_import_donors(
     file: UploadFile = File(...),
     default_city_id: Optional[int] = Form(default=None),
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     content = await file.read()
     filename = file.filename or "upload.csv"
@@ -409,7 +413,7 @@ async def bulk_import_donors(
 def create_donor(
     payload: DonorCreate,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     verify_city_in_scope(conn, current_user, payload.city_id)
 
@@ -453,7 +457,7 @@ def create_donor(
                 current_user.id,
             ),
         )
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(
             status_code=409,
             detail=f"A donor with mobile number {clean_phone} is already registered",
@@ -462,7 +466,7 @@ def create_donor(
     return _donor_row_to_out(row)
 
 
-def _get_scoped_donor_or_404(conn: sqlite3.Connection, user: UserOut, donor_id: int) -> sqlite3.Row:
+def _get_scoped_donor_or_404(conn: DBConnection, user: UserOut, donor_id: int) -> DBRow:
     row = conn.execute(f"{DONOR_SELECT} WHERE dn.id = ?", (donor_id,)).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Donor not found")
@@ -475,7 +479,7 @@ def update_donor(
     donor_id: int,
     payload: DonorUpdate,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     existing = _get_scoped_donor_or_404(conn, current_user, donor_id)
     new_city_id = payload.city_id if payload.city_id is not None else existing["city_id"]
@@ -535,7 +539,7 @@ def update_donor(
                 donor_id,
             ),
         )
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(
             status_code=409,
             detail=f"Another donor with mobile number {phone} is already registered",
@@ -549,7 +553,7 @@ def toggle_donor_availability(
     donor_id: int,
     payload: AvailabilityPatch,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     _get_scoped_donor_or_404(conn, current_user, donor_id)
     conn.execute(
@@ -565,7 +569,7 @@ def mark_donor_donated(
     donor_id: int,
     payload: MarkDonatedRequest,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     _get_scoped_donor_or_404(conn, current_user, donor_id)
     donated_dt = payload.donated_date or date.today().isoformat()
@@ -581,7 +585,7 @@ def mark_donor_donated(
 def delete_donor(
     donor_id: int,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     _get_scoped_donor_or_404(conn, current_user, donor_id)
     conn.execute("DELETE FROM donors WHERE id = ?", (donor_id,))
@@ -594,7 +598,7 @@ def delete_donor(
 @app.get("/api/org/hierarchy")
 def get_org_hierarchy(
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role == "super_admin":
         districts = conn.execute("SELECT id, name FROM districts ORDER BY name").fetchall()
@@ -607,7 +611,7 @@ def get_org_hierarchy(
             SELECT c.id, c.name, c.panchayat_id, COUNT(dn.id) AS donor_count
             FROM cities c
             LEFT JOIN donors dn ON dn.city_id = c.id
-            GROUP BY c.id
+            GROUP BY c.id, c.name, c.panchayat_id
             ORDER BY c.name
             """
         ).fetchall()
@@ -640,7 +644,7 @@ def get_org_hierarchy(
             JOIN mandalams m ON m.id = p.mandalam_id
             LEFT JOIN donors dn ON dn.city_id = c.id
             WHERE m.district_id = ?
-            GROUP BY c.id
+            GROUP BY c.id, c.name, c.panchayat_id
             ORDER BY c.name
             """,
             (current_user.scope.district_id,),
@@ -666,7 +670,7 @@ def get_org_hierarchy(
             JOIN panchayats p ON p.id = c.panchayat_id
             LEFT JOIN donors dn ON dn.city_id = c.id
             WHERE p.mandalam_id = ?
-            GROUP BY c.id
+            GROUP BY c.id, c.name, c.panchayat_id
             ORDER BY c.name
             """,
             (current_user.scope.mandalam_id,),
@@ -691,7 +695,7 @@ def get_org_hierarchy(
             FROM cities c
             LEFT JOIN donors dn ON dn.city_id = c.id
             WHERE c.panchayat_id = ?
-            GROUP BY c.id
+            GROUP BY c.id, c.name, c.panchayat_id
             ORDER BY c.name
             """,
             (current_user.scope.panchayat_id,),
@@ -716,7 +720,7 @@ def get_org_hierarchy(
             FROM cities c
             LEFT JOIN donors dn ON dn.city_id = c.id
             WHERE c.id = ?
-            GROUP BY c.id
+            GROUP BY c.id, c.name, c.panchayat_id
             """,
             (current_user.scope.city_id,),
         ).fetchall()
@@ -734,7 +738,7 @@ def get_org_hierarchy(
 def create_district(
     payload: CreateDistrictRequest,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role != "super_admin":
         raise HTTPException(403, "Only Super Admin can create Districts")
@@ -743,7 +747,7 @@ def create_district(
             "INSERT INTO districts (name) VALUES (?)",
             (payload.name.strip(),),
         )
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(409, "A District with that name already exists")
     row = conn.execute("SELECT id, name FROM districts WHERE id = ?", (cur.lastrowid,)).fetchone()
     return dict(row)
@@ -753,7 +757,7 @@ def create_district(
 def create_mandalam(
     payload: CreateMandalamRequest,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role not in ("super_admin", "district_admin"):
         raise HTTPException(403, "Only Super Admin or District Admins can create Mandalams")
@@ -775,7 +779,7 @@ def create_mandalam(
             "INSERT INTO mandalams (name, district_id) VALUES (?, ?)",
             (payload.name.strip(), target_district_id),
         )
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(409, "A Mandalam with that name already exists in this District")
     row = conn.execute("SELECT id, name, district_id FROM mandalams WHERE id = ?", (cur.lastrowid,)).fetchone()
     return dict(row)
@@ -785,7 +789,7 @@ def create_mandalam(
 def create_panchayat(
     payload: CreatePanchayatRequest,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role not in ("super_admin", "district_admin", "mandalam_coord"):
         raise HTTPException(403, "Only Super Admin, District Admins, or Mandalam Coordinators can create Panchayats")
@@ -807,7 +811,7 @@ def create_panchayat(
             "INSERT INTO panchayats (name, unit_type, mandalam_id) VALUES (?, ?, ?)",
             (payload.name.strip(), payload.unit_type, payload.mandalam_id),
         )
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(409, "A Panchayat/Municipality with that name already exists in this Mandalam")
     row = conn.execute(
         "SELECT id, name, unit_type, mandalam_id FROM panchayats WHERE id = ?", (cur.lastrowid,)
@@ -819,7 +823,7 @@ def create_panchayat(
 def create_city(
     payload: CreateCityRequest,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role == "city_coord":
         raise HTTPException(403, "City coordinators cannot create new Cities/Areas")
@@ -847,7 +851,7 @@ def create_city(
             "INSERT INTO cities (name, panchayat_id) VALUES (?, ?)",
             (payload.name.strip(), payload.panchayat_id),
         )
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(409, "A City/Area with that name already exists in this Panchayat")
     row = conn.execute(
         "SELECT id, name, panchayat_id, 0 AS donor_count FROM cities WHERE id = ?", (cur.lastrowid,)
@@ -859,7 +863,7 @@ def create_city(
 def delete_district(
     district_id: int,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role != "super_admin":
         raise HTTPException(403, "Only Super Admin can delete Districts")
@@ -874,7 +878,7 @@ def delete_district(
 def delete_mandalam(
     mandalam_id: int,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role not in ("super_admin", "district_admin"):
         raise HTTPException(403, "Only Super Admin or District Admins can delete Mandalams")
@@ -893,7 +897,7 @@ def delete_mandalam(
 def delete_panchayat(
     panchayat_id: int,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role not in ("super_admin", "district_admin", "mandalam_coord"):
         raise HTTPException(403, "Only Super Admin, District Admins, or Mandalam Coordinators can delete Panchayats")
@@ -920,7 +924,7 @@ def delete_panchayat(
 def delete_city(
     city_id: int,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role == "city_coord":
         raise HTTPException(403, "Area coordinators cannot delete Areas")
@@ -950,7 +954,7 @@ def delete_city(
 
 
 def _resolve_target_user_scope(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     current_user: UserOut,
     role: str,
     district_id: Optional[int],
@@ -1025,8 +1029,8 @@ def _resolve_target_user_scope(
 
 
 def _verify_target_user_manageable(
-    conn: sqlite3.Connection, current_user: UserOut, user_id: int
-) -> sqlite3.Row:
+    conn: DBConnection, current_user: UserOut, user_id: int
+) -> DBRow:
     if current_user.role == "city_coord":
         raise HTTPException(403, "City coordinators cannot manage user accounts")
 
@@ -1052,7 +1056,7 @@ def list_users(
     district_id: Optional[int] = None,
     is_active: Optional[bool] = None,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role == "city_coord":
         raise HTTPException(403, "City coordinators cannot manage user accounts")
@@ -1099,7 +1103,7 @@ def list_users(
 def create_user(
     payload: CreateCoordinatorRequest,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     if current_user.role == "city_coord":
         raise HTTPException(403, "City coordinators cannot create user accounts")
@@ -1136,7 +1140,7 @@ def create_user(
                 current_user.id,
             ),
         )
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(409, "Username already exists")
 
     row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -1149,7 +1153,7 @@ def update_user(
     user_id: int,
     payload: UpdateUserRequest,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     existing = _verify_target_user_manageable(conn, current_user, user_id)
     data = payload.model_dump(exclude_unset=True)
@@ -1206,7 +1210,7 @@ def update_user(
                 user_id,
             ),
         )
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(409, "Username already exists")
 
     updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -1219,7 +1223,7 @@ def update_user_status(
     user_id: int,
     payload: CoordinatorStatusPatch,
     current_user: UserOut = Depends(get_current_user),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: DBConnection = Depends(get_db),
 ):
     _verify_target_user_manageable(conn, current_user, user_id)
     conn.execute(
