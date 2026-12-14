@@ -11,6 +11,7 @@ import {
 import { api } from '../api';
 import {
   ROLE_LABELS,
+  formatFullName,
   type ManageableRoleType,
   type OrgHierarchy,
   type User,
@@ -383,7 +384,7 @@ export const UsersView: React.FC<UsersViewProps> = ({
                 {users.map((u) => (
                   <tr key={u.id} className="hover:bg-slate-50/60">
                     <td className="py-3 px-4">
-                      <div className="font-semibold text-slate-900">{u.full_name}</div>
+                      <div className="font-semibold text-slate-900">{formatFullName(u.full_name)}</div>
                       <div className="text-xs text-slate-500">
                         @{u.username} · {u.phone}
                       </div>

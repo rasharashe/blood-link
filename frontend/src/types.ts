@@ -11,6 +11,15 @@ export type UnitType = 'Panchayat' | 'Municipality' | 'Corporation';
 
 export const BLOOD_GROUPS: BloodGroup[] = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'];
 
+export function formatFullName(name: string): string {
+  return (name || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[A-Za-zÀ-ÖØ-öø-ÿ]+/g, (word) =>
+      word ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase() : word,
+    );
+}
+
 export const ROLE_LABELS: Record<RoleType, string> = {
   super_admin: 'Super Admin',
   district_admin: 'District Admin',

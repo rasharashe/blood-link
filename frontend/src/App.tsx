@@ -27,6 +27,7 @@ import { UsersView } from './components/UsersView';
 import {
   BLOOD_GROUPS,
   ROLE_LABELS,
+  formatFullName,
   type BloodGroup,
   type Donor,
   type DonorStats,
@@ -324,7 +325,7 @@ export function App() {
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 border border-slate-200/80 text-xs text-slate-700">
               <UserIcon className="w-3.5 h-3.5 text-red-600 shrink-0" />
               <span className="font-semibold text-slate-900 max-w-[130px] truncate">
-                {user.full_name}
+                {formatFullName(user.full_name)}
               </span>
               <span className="hidden md:inline text-slate-400">@{user.username}</span>
             </div>
@@ -542,7 +543,7 @@ export function App() {
                     )}
                   </button>
 
-                  {user.role === 'super_admin' && hierarchy && (
+                  {user.role !== 'city_coord' && hierarchy && (
                     <button
                       type="button"
                       onClick={() => setCitySnapshotOpen(true)}
@@ -730,7 +731,7 @@ export function App() {
               await loadHierarchy();
             }}
           />
-          {user.role === 'super_admin' && (
+          {user.role !== 'city_coord' && (
             <CitySnapshotModal
               open={citySnapshotOpen}
               hierarchy={hierarchy}

@@ -9,7 +9,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 from .auth import verify_city_in_scope
 from .database import DBConnection, DBIntegrityError, DBRow
-from .schemas import BLOOD_GROUPS, UserOut, compute_age, normalize_phone
+from .schemas import BLOOD_GROUPS, UserOut, compute_age, normalize_full_name, normalize_phone
 
 MAX_IMPORT_ROWS = 5000
 
@@ -614,7 +614,7 @@ def import_donors_from_file(
                 raise ValueError(f"Duplicate mobile number '{phone}' (repeated in this file)")
 
             existing = existing_by_phone.get(norm_phone)
-            raw_full_name = _cell_to_str(data.get("full_name"))
+            raw_full_name = normalize_full_name(_cell_to_str(data.get("full_name")))
             raw_bg = _cell_to_str(data.get("blood_group")).upper().replace(" ", "")
             raw_dob = data.get("date_of_birth")
             raw_dob_str = _cell_to_str(raw_dob)

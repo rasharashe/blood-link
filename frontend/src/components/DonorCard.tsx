@@ -7,7 +7,7 @@ import {
   Phone,
   Trash2,
 } from 'lucide-react';
-import type { Donor, GenderType } from '../types';
+import { formatFullName, type Donor, type GenderType } from '../types';
 
 interface DonorCardProps {
   donor: Donor;
@@ -68,10 +68,11 @@ export const DonorCard: React.FC<DonorCardProps> = ({
   onEdit,
   onDelete,
 }) => {
+  const displayName = formatFullName(donor.full_name);
   const cleanPhone = (donor.whatsapp || donor.phone).replace(/[^0-9]/g, '');
   const waPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
   const waText = encodeURIComponent(
-    `Urgent Blood Request: Looking for ${donor.blood_group} blood donor near ${donor.city_name}. Hi ${donor.full_name}, are you available to donate?`,
+    `Urgent Blood Request: Looking for ${donor.blood_group} blood donor near ${donor.city_name}. Hi ${displayName}, are you available to donate?`,
   );
 
   return (
@@ -82,7 +83,7 @@ export const DonorCard: React.FC<DonorCardProps> = ({
             {donor.blood_group}
           </div>
           <div className="min-w-0">
-            <h3 className="font-semibold text-slate-900 truncate">{donor.full_name}</h3>
+            <h3 className="font-semibold text-slate-900 truncate">{displayName}</h3>
             {donor.house_name && (
               <p className="flex items-center gap-1 text-xs font-medium text-slate-700 truncate mt-0.5">
                 <Home className="w-3 h-3 text-slate-400 shrink-0" />

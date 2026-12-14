@@ -9,8 +9,7 @@ interface CitySnapshotModalProps {
 }
 
 /**
- * Temporary Super Admin UI to view all Areas and their total registered donor counts
- * in a single clean, screenshot-ready card layout.
+ * Clean, screenshot-ready Area Summary card modal for Super Admin and scoped coordinators.
  */
 export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
   open,
@@ -21,6 +20,7 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
   const [showLocationSub, setShowLocationSub] = useState(false);
   const [filterDistrictId, setFilterDistrictId] = useState<number | ''>('');
   const [filterMandalamId, setFilterMandalamId] = useState<number | ''>('');
+  const [filterPanchayatId, setFilterPanchayatId] = useState<number | ''>('');
   const [customTitle, setCustomTitle] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -31,6 +31,13 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
       ),
     [hierarchy.mandalams, filterDistrictId],
   );
+
+  const availablePanchayats = useMemo(() => {
+    const allowedMandalamIds = new Set(availableMandalams.map((m) => m.id));
+    return hierarchy.panchayats.filter((p) =>
+      filterMandalamId ? p.mandalam_id === filterMandalamId : allowedMandalamIds.has(p.mandalam_id),
+    );
+  }, [hierarchy.panchayats, availableMandalams, filterMandalamId]);
 
   const cityRows = useMemo(() => {
     const panchayatMap = new Map(hierarchy.panchayats.map((p) => [p.id, p]));
@@ -46,6 +53,7 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
           id: c.id,
           name: c.name,
           donorCount: c.donor_count,
+          panchayatId: panchayat?.id,
           panchayatName: panchayat?.name || '',
           mandalamId: mandalam?.id,
           mandalamName: mandalam?.name || '',
@@ -56,6 +64,7 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
       .filter((r) => {
         if (filterDistrictId && r.districtId !== filterDistrictId) return false;
         if (filterMandalamId && r.mandalamId !== filterMandalamId) return false;
+        if (filterPanchayatId && r.panchayatId !== filterPanchayatId) return false;
         return true;
       });
 
@@ -65,7 +74,7 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
       }
       return a.name.localeCompare(b.name);
     });
-  }, [hierarchy, sortBy, filterDistrictId, filterMandalamId]);
+  }, [hierarchy, sortBy, filterDistrictId, filterMandalamId, filterPanchayatId]);
 
   const headerScopeLabel = useMemo(() => {
     if (customTitle.trim()) return customTitle.trim();
@@ -119,6 +128,7 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
                 onChange={(e) => {
                   setFilterDistrictId(e.target.value ? Number(e.target.value) : '');
                   setFilterMandalamId('');
+                  setFilterPanchayatId('');
                 }}
                 className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/20 outline-none"
               >
@@ -136,9 +146,10 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
             {availableMandalams.length > 1 && (
               <select
                 value={filterMandalamId}
-                onChange={(e) =>
-                  setFilterMandalamId(e.target.value ? Number(e.target.value) : '')
-                }
+                onChange={(e) => {
+                  setFilterMandalamId(e.target.value ? Number(e.target.value) : '');
+                  setFilterPanchayatId('');
+                }}
                 className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/20 outline-none"
               >
                 <option value="" className="text-slate-900">
@@ -147,6 +158,25 @@ export const CitySnapshotModal: React.FC<CitySnapshotModalProps> = ({
                 {availableMandalams.map((m) => (
                   <option key={m.id} value={m.id} className="text-slate-900">
                     {m.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {availablePanchayats.length > 1 && (
+              <select
+                value={filterPanchayatId}
+                onChange={(e) =>
+                  setFilterPanchayatId(e.target.value ? Number(e.target.value) : '')
+                }
+                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/20 outline-none"
+              >
+                <option value="" className="text-slate-900">
+                  All Panchayats
+                </option>
+                {availablePanchayats.map((p) => (
+                  <option key={p.id} value={p.id} className="text-slate-900">
+                    {p.name}
                   </option>
                 ))}
               </select>

@@ -32,6 +32,15 @@ def normalize_phone(raw_phone: str) -> str:
     return digits
 
 
+def normalize_full_name(raw_name: str) -> str:
+    collapsed = " ".join((raw_name or "").split())
+    return re.sub(
+        r"[A-Za-zÀ-ÖØ-öø-ÿ]+",
+        lambda m: m.group(0)[0].upper() + m.group(0)[1:].lower(),
+        collapsed,
+    )
+
+
 def compute_age(date_of_birth: str) -> int:
     dob = date.fromisoformat(date_of_birth)
     today = date.today()
@@ -123,6 +132,14 @@ class DonorBase(BaseModel):
     is_available: bool = True
     notes: str = Field(default="", max_length=300)
 
+    @field_validator("full_name")
+    @classmethod
+    def format_full_name(cls, v: str) -> str:
+        formatted = normalize_full_name(v)
+        if len(formatted) < 2:
+            raise ValueError("Full name must be at least 2 characters")
+        return formatted
+
     @field_validator("phone")
     @classmethod
     def validate_phone_digits(cls, v: str) -> str:
@@ -163,6 +180,16 @@ class DonorUpdate(BaseModel):
     last_donated_date: Optional[str] = None
     is_available: Optional[bool] = None
     notes: Optional[str] = Field(default=None, max_length=300)
+
+    @field_validator("full_name")
+    @classmethod
+    def format_full_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        formatted = normalize_full_name(v)
+        if len(formatted) < 2:
+            raise ValueError("Full name must be at least 2 characters")
+        return formatted
 
     @field_validator("phone")
     @classmethod
@@ -271,6 +298,14 @@ class CreateCoordinatorRequest(BaseModel):
     panchayat_id: Optional[int] = None
     city_id: Optional[int] = None
 
+    @field_validator("full_name")
+    @classmethod
+    def format_full_name(cls, v: str) -> str:
+        formatted = normalize_full_name(v)
+        if len(formatted) < 2:
+            raise ValueError("Full name must be at least 2 characters")
+        return formatted
+
 
 class UpdateUserRequest(BaseModel):
     full_name: Optional[str] = Field(default=None, min_length=2, max_length=100)
@@ -283,6 +318,16 @@ class UpdateUserRequest(BaseModel):
     panchayat_id: Optional[int] = None
     city_id: Optional[int] = None
     is_active: Optional[bool] = None
+
+    @field_validator("full_name")
+    @classmethod
+    def format_full_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        formatted = normalize_full_name(v)
+        if len(formatted) < 2:
+            raise ValueError("Full name must be at least 2 characters")
+        return formatted
 
 
 class CoordinatorStatusPatch(BaseModel):

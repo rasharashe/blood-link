@@ -289,12 +289,12 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
     city_headers = auth_header(client, "city_tirurtown", "password123")
     sa_headers = ctx["sa_headers"]
 
-    # Create donor with date_of_birth + house_name and verify auto-calculated age & search
+    # Create donor with date_of_birth + house_name and verify auto-calculated age, Title Case full_name & search
     created = client.post(
         "/api/donors",
         headers=city_headers,
         json={
-            "full_name": "Test Donor",
+            "full_name": "test donor",
             "blood_group": "O-",
             "phone": "9847555111",
             "date_of_birth": "1999-01-10",
@@ -307,6 +307,7 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
     )
     assert created.status_code == 201
     donor = created.json()
+    assert donor["full_name"] == "Test Donor"
     assert donor["date_of_birth"] == "1999-01-10"
     assert donor["house_name"] == "Rose Villa"
     assert donor["age"] >= 26
