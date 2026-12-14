@@ -12,6 +12,7 @@ import {
   Plus,
   Search,
   Shield,
+  User as UserIcon,
   Users,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
@@ -46,7 +47,6 @@ export function App() {
   // Search & Filters
   const [selectedBg, setSelectedBg] = useState<BloodGroup | ''>('');
   const [includeCompatible, setIncludeCompatible] = useState(false);
-  const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterDistrictId, setFilterDistrictId] = useState<number | ''>('');
   const [filterMandalamId, setFilterMandalamId] = useState<number | ''>('');
@@ -89,7 +89,6 @@ export function App() {
         api.listDonors({
           blood_group: selectedBg,
           include_compatible: includeCompatible && Boolean(selectedBg),
-          only_available: onlyAvailable,
           q: searchQuery,
           district_id: filterDistrictId,
           mandalam_id: filterMandalamId,
@@ -114,7 +113,6 @@ export function App() {
     user,
     selectedBg,
     includeCompatible,
-    onlyAvailable,
     searchQuery,
     filterDistrictId,
     filterMandalamId,
@@ -323,6 +321,13 @@ export function App() {
               </div>
             )}
 
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 border border-slate-200/80 text-xs text-slate-700">
+              <UserIcon className="w-3.5 h-3.5 text-red-600 shrink-0" />
+              <span className="font-semibold text-slate-900 max-w-[130px] truncate">
+                {user.full_name}
+              </span>
+              <span className="hidden md:inline text-slate-400">@{user.username}</span>
+            </div>
             <button
               type="button"
               onClick={() => setPasswordModalOpen(true)}
@@ -453,7 +458,7 @@ export function App() {
               <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Blood Group Availability (Tap to Filter)
+                    Blood Groups (Tap to Filter)
                   </h2>
                   {selectedBg && (
                     <button
@@ -489,7 +494,7 @@ export function App() {
                             active ? 'text-rose-100' : 'text-slate-500'
                           }`}
                         >
-                          {count.available_now}/{count.total} ready
+                          {count.total} {count.total === 1 ? 'donor' : 'donors'}
                         </div>
                       </button>
                     );
@@ -658,18 +663,8 @@ export function App() {
                   </span>
                 )}
 
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer ml-auto">
-                  <input
-                    type="checkbox"
-                    checked={onlyAvailable}
-                    onChange={(e) => setOnlyAvailable(e.target.checked)}
-                    className="w-4 h-4 accent-red-600 rounded"
-                  />
-                  Only Available Now
-                </label>
-
                 {selectedBg && (
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer ml-auto">
                     <input
                       type="checkbox"
                       checked={includeCompatible}

@@ -147,6 +147,7 @@ def setup_hierarchy_and_users(client: TestClient):
         "m_tirur": m_tirur,
         "m_pmna": m_pmna,
         "p_tirur": p_tirur,
+        "p_pmna": p_pmna,
         "c_tirur": c_tirur,
         "c_payyan": c_payyan,
         "c_pmna": c_pmna,

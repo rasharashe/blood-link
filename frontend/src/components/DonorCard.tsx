@@ -1,22 +1,67 @@
 import React from 'react';
 import {
-  CheckCircle2,
-  Clock,
   Home,
   MapPin,
   MessageCircle,
   Pencil,
   Phone,
   Trash2,
-  XCircle,
 } from 'lucide-react';
-import type { Donor } from '../types';
+import type { Donor, GenderType } from '../types';
 
 interface DonorCardProps {
   donor: Donor;
   onEdit: (donor: Donor) => void;
   onDelete: (donor: Donor) => void;
 }
+
+const GenderAvatarBadge: React.FC<{ gender: GenderType }> = ({ gender }) => {
+  if (gender === 'Female') {
+    return (
+      <div
+        title="Female donor"
+        className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full bg-pink-50 text-pink-700 border border-pink-200 text-[11px] font-semibold"
+      >
+        <span className="w-5 h-5 rounded-full bg-pink-100 flex items-center justify-center shrink-0">
+          <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-pink-600" fill="currentColor" aria-hidden="true">
+            <path d="M12 2.5a4 4 0 0 0-4 4c0 1.4.4 2.8.8 4-.7.3-1.3.9-1.3 1.7 0 .3.2.5.5.5h8c.3 0 .5-.2.5-.5 0-.8-.6-1.4-1.3-1.7.4-1.2.8-2.6.8-4a4 4 0 0 0-4-4Zm0 12c-3.9 0-6.5 2-6.5 4.8 0 .7.5 1.2 1.2 1.2h10.6c.7 0 1.2-.5 1.2-1.2 0-2.8-2.6-4.8-6.5-4.8Z" />
+          </svg>
+        </span>
+        Female
+      </div>
+    );
+  }
+
+  if (gender === 'Other') {
+    return (
+      <div
+        title="Donor"
+        className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold"
+      >
+        <span className="w-5 h-5 rounded-full bg-slate-200 flex items-center justify-center shrink-0">
+          <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-slate-600" fill="currentColor" aria-hidden="true">
+            <path d="M12 12a4.2 4.2 0 1 0-4.2-4.2A4.2 4.2 0 0 0 12 12Zm0 2c-3.8 0-6.5 2-6.5 4.6 0 .8.6 1.4 1.4 1.4h10.2c.8 0 1.4-.6 1.4-1.4C18.5 16 15.8 14 12 14Z" />
+          </svg>
+        </span>
+        Other
+      </div>
+    );
+  }
+
+  return (
+    <div
+      title="Male donor"
+      className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[11px] font-semibold"
+    >
+      <span className="w-5 h-5 rounded-full bg-sky-100 flex items-center justify-center shrink-0">
+        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-sky-600" fill="currentColor" aria-hidden="true">
+          <path d="M12 12a4.2 4.2 0 1 0-4.2-4.2A4.2 4.2 0 0 0 12 12Zm0 2c-3.8 0-6.5 2-6.5 4.6 0 .8.6 1.4 1.4 1.4h10.2c.8 0 1.4-.6 1.4-1.4C18.5 16 15.8 14 12 14Z" />
+        </svg>
+      </span>
+      Male
+    </div>
+  );
+};
 
 export const DonorCard: React.FC<DonorCardProps> = ({
   donor,
@@ -30,20 +75,10 @@ export const DonorCard: React.FC<DonorCardProps> = ({
   );
 
   return (
-    <div
-      className={`bg-white rounded-2xl border p-4 shadow-xs transition hover:shadow-md flex flex-col justify-between gap-3.5 ${
-        donor.can_donate_now ? 'border-slate-200/90' : 'border-slate-200/70 bg-slate-50/40'
-      }`}
-    >
+    <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs transition hover:shadow-md flex flex-col justify-between gap-3.5">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
-          <div
-            className={`shrink-0 w-12 h-12 rounded-xl flex items-center justify-center font-bold text-base tracking-tight border ${
-              donor.can_donate_now
-                ? 'bg-red-600 text-white border-red-600 shadow-xs shadow-red-600/20'
-                : 'bg-rose-50 text-red-700 border-red-200'
-            }`}
-          >
+          <div className="shrink-0 w-12 h-12 rounded-xl flex items-center justify-center font-bold text-base tracking-tight border bg-red-600 text-white border-red-600 shadow-xs shadow-red-600/20">
             {donor.blood_group}
           </div>
           <div className="min-w-0">
@@ -67,22 +102,7 @@ export const DonorCard: React.FC<DonorCardProps> = ({
         </div>
 
         <div className="shrink-0">
-          {donor.can_donate_now ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <CheckCircle2 className="w-3 h-3" />
-              Available
-            </span>
-          ) : !donor.is_available ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-              <XCircle className="w-3 h-3" />
-              Unavailable
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-              <Clock className="w-3 h-3" />
-              {donor.days_until_eligible}d cooldown
-            </span>
-          )}
+          <GenderAvatarBadge gender={donor.gender} />
         </div>
       </div>
 
