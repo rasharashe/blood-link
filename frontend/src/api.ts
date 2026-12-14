@@ -344,8 +344,21 @@ export const api = {
     if (!res.ok) {
       let message = `Import failed (${res.status})`;
       try {
-        const data = await res.json();
-        if (typeof data.detail === 'string') message = data.detail;
+        const rawText = await res.text();
+        if (rawText) {
+          try {
+            const data = JSON.parse(rawText);
+            if (typeof data.detail === 'string') {
+              message = data.detail;
+            } else if (Array.isArray(data.detail)) {
+              message = data.detail
+                .map((item: { loc?: unknown[]; msg?: string }) => item?.msg || JSON.stringify(item))
+                .join('; ');
+            }
+          } catch {
+            message = `Import failed (${res.status}): ${rawText.slice(0, 180)}`;
+          }
+        }
       } catch {
         // ignore
       }

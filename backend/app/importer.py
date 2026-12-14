@@ -802,6 +802,6 @@ def import_donors_from_file(
         "updated_count": len(to_update),
         "skipped_count": len(errors),
         "created_areas_count": len(created_areas),
-        "created_areas": created_areas[:50],
-        "errors": errors[:50],
+        "created_areas": created_areas[:100],
+        "errors": errors[:200],
     }

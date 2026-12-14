@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -34,10 +34,16 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
 
+  const wasOpenRef = useRef(false);
+  const feedbackRef = useRef<HTMLDivElement | null>(null);
+
   const canCreateAreas = user.role !== 'city_coord';
 
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
+
     setSelectedFile(null);
     setError(null);
     setResult(null);
@@ -48,6 +54,12 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
       (hierarchy.panchayats.length === 1 ? hierarchy.panchayats[0].id : ''),
     );
   }, [open, user.scope.city_id, user.scope.panchayat_id, hierarchy.panchayats]);
+
+  useEffect(() => {
+    if ((result || error) && feedbackRef.current) {
+      feedbackRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [result, error]);
 
   if (!open) return null;
 
@@ -83,7 +95,11 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
         res.updated_count > 0 ||
         (res.created_areas_count ?? 0) > 0
       ) {
-        onImported();
+        try {
+          await onImported();
+        } catch {
+          // Keep the import result visible even if background list refresh fails
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Import failed');
@@ -317,66 +333,98 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
             </label>
           </div>
 
-          {error && (
-            <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
+          <div ref={feedbackRef} className="space-y-3">
+            {error && (
+              <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">Import Error</div>
+                  <div className="mt-0.5">{error}</div>
+                </div>
+              </div>
+            )}
 
-          {result && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
-              <div className="flex flex-wrap items-center gap-3 text-sm">
-                <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700">
-                  <CheckCircle2 className="w-4 h-4" />
-                  {result.created_count} created
-                </span>
-                {result.updated_count > 0 && (
-                  <>
-                    <span className="text-slate-400">·</span>
-                    <span className="font-bold text-blue-700">
-                      {result.updated_count} updated
-                    </span>
-                  </>
+            {result && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    Import Completed ({selectedFile?.name || 'Uploaded File'})
+                  </div>
+                  <span className="text-xs font-medium text-slate-500">
+                    {result.created_count + result.updated_count} / {result.total_rows} rows succeeded
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                  <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-2">
+                    <div className="text-[11px] font-medium text-slate-500">Total Rows</div>
+                    <div className="text-lg font-extrabold text-slate-900">{result.total_rows}</div>
+                  </div>
+                  <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-2">
+                    <div className="text-[11px] font-medium text-emerald-700">Newly Created</div>
+                    <div className="text-lg font-extrabold text-emerald-700">{result.created_count}</div>
+                  </div>
+                  <div className="rounded-lg bg-blue-50 border border-blue-200 px-2.5 py-2">
+                    <div className="text-[11px] font-medium text-blue-700">Updated</div>
+                    <div className="text-lg font-extrabold text-blue-700">{result.updated_count}</div>
+                  </div>
+                  <div
+                    className={`rounded-lg border px-2.5 py-2 ${
+                      result.skipped_count > 0
+                        ? 'bg-red-50 border-red-200'
+                        : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div
+                      className={`text-[11px] font-medium ${
+                        result.skipped_count > 0 ? 'text-red-700' : 'text-slate-500'
+                      }`}
+                    >
+                      Failed / Skipped
+                    </div>
+                    <div
+                      className={`text-lg font-extrabold ${
+                        result.skipped_count > 0 ? 'text-red-700' : 'text-slate-700'
+                      }`}
+                    >
+                      {result.skipped_count}
+                    </div>
+                  </div>
+                </div>
+
+                {result.created_areas && result.created_areas.length > 0 && (
+                  <div className="rounded-lg bg-purple-50 border border-purple-200 px-3 py-2 text-xs text-purple-900">
+                    <span className="font-semibold">
+                      New Areas Created ({result.created_areas_count ?? result.created_areas.length}):
+                    </span>{' '}
+                    {result.created_areas.join(', ')}
+                  </div>
                 )}
-                {(result.created_areas_count ?? 0) > 0 && (
-                  <>
-                    <span className="text-slate-400">·</span>
-                    <span className="font-bold text-purple-700">
-                      {result.created_areas_count} new area(s) created
-                    </span>
-                  </>
-                )}
-                <span className="text-slate-400">·</span>
-                <span className="text-slate-600">Total rows: {result.total_rows}</span>
-                {result.skipped_count > 0 && (
-                  <>
-                    <span className="text-slate-400">·</span>
-                    <span className="font-semibold text-amber-700">
-                      {result.skipped_count} skipped
-                    </span>
-                  </>
+
+                {result.errors.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-bold text-red-700">
+                      <span>Failed Rows &amp; Reasons</span>
+                      {result.skipped_count > result.errors.length && (
+                        <span className="font-normal text-slate-500">
+                          Showing first {result.errors.length} of {result.skipped_count} failures
+                        </span>
+                      )}
+                    </div>
+                    <div className="max-h-44 overflow-y-auto rounded-lg bg-white border border-red-200 divide-y divide-red-100 text-xs">
+                      {result.errors.map((errItem, idx) => (
+                        <div key={idx} className="px-3 py-1.5 text-red-800 flex items-start gap-2">
+                          <span className="font-bold shrink-0">Row {errItem.row}:</span>
+                          <span>{errItem.reason}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
-
-              {result.created_areas && result.created_areas.length > 0 && (
-                <div className="rounded-lg bg-purple-50 border border-purple-200 px-3 py-2 text-xs text-purple-900">
-                  <span className="font-semibold">Created Areas:</span>{' '}
-                  {result.created_areas.join(', ')}
-                </div>
-              )}
-
-              {result.errors.length > 0 && (
-                <div className="max-h-36 overflow-y-auto rounded-lg bg-white border border-amber-200 p-2.5 space-y-1 text-xs">
-                  {result.errors.map((errItem, idx) => (
-                    <div key={idx} className="text-amber-800">
-                      <span className="font-semibold">Row {errItem.row}:</span> {errItem.reason}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+            )}
+          </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-1">
             <button
