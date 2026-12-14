@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type {
   BloodGroup,
   Donor,
@@ -12,6 +13,7 @@ import type {
 
 const TOKEN_KEY = 'bloodlink_token';
 const API_URL_KEY = 'bloodlink_api_url';
+const DEFAULT_NATIVE_API_URL = 'https://bloodlink-5ohy.onrender.com';
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -25,17 +27,24 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
-export function getApiBaseUrl(): string {
-  const custom = localStorage.getItem(API_URL_KEY);
-  if (custom && custom.trim()) return custom.trim().replace(/\/+$/, '');
+export function getDefaultApiBaseUrl(): string {
   const envUrl = import.meta.env.VITE_API_BASE_URL as string | undefined;
   if (envUrl && envUrl.trim()) return envUrl.trim().replace(/\/+$/, '');
+  if (Capacitor.isNativePlatform()) return DEFAULT_NATIVE_API_URL;
   return '';
 }
 
+export function getApiBaseUrl(): string {
+  const custom = localStorage.getItem(API_URL_KEY);
+  if (custom && custom.trim()) return custom.trim().replace(/\/+$/, '');
+  return getDefaultApiBaseUrl();
+}
+
 export function setApiBaseUrl(url: string): void {
-  if (url.trim()) {
-    localStorage.setItem(API_URL_KEY, url.trim().replace(/\/+$/, ''));
+  const cleaned = url.trim().replace(/\/+$/, '');
+  const defaultUrl = getDefaultApiBaseUrl();
+  if (cleaned && cleaned !== defaultUrl) {
+    localStorage.setItem(API_URL_KEY, cleaned);
   } else {
     localStorage.removeItem(API_URL_KEY);
   }

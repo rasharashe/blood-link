@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { Droplets, Lock, Server, ShieldCheck, User as UserIcon } from 'lucide-react';
-import { api, getApiBaseUrl, setApiBaseUrl, setStoredToken } from '../api';
+import {
+  api,
+  getApiBaseUrl,
+  getDefaultApiBaseUrl,
+  setApiBaseUrl,
+  setStoredToken,
+} from '../api';
 import type { User } from '../types';
 
 interface LoginViewProps {
@@ -14,6 +20,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
   const [loading, setLoading] = useState(false);
   const [showServerConfig, setShowServerConfig] = useState(false);
   const [serverUrl, setServerUrl] = useState(getApiBaseUrl());
+
+  const defaultServerUrl = getDefaultApiBaseUrl();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,15 +122,29 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
             </div>
 
             {showServerConfig && (
-              <div className="mt-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                  Backend Server URL (leave blank for web; set e.g. http://10.0.2.2:8000 on Android)
-                </label>
+              <div className="mt-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-[11px] font-medium text-slate-500">
+                    Backend Server URL (blank = same domain on web; Android uses your Render URL)
+                  </label>
+                  {serverUrl.trim().replace(/\/+$/, '') !== defaultServerUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setServerUrl(defaultServerUrl);
+                        setApiBaseUrl('');
+                      }}
+                      className="text-[11px] font-semibold text-red-600 hover:underline shrink-0 cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={serverUrl}
                   onChange={(e) => setServerUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:8000"
+                  placeholder={defaultServerUrl || 'https://your-app.onrender.com'}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
                 />
               </div>
