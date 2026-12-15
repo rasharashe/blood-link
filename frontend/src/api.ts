@@ -12,7 +12,7 @@ import type {
 } from './types';
 
 const TOKEN_KEY = 'bloodlink_token';
-const DEFAULT_NATIVE_API_URL = 'https://blood-donors.onrender.com';
+const DEFAULT_NATIVE_API_URL = 'https://bloodonors.onrender.com';
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
