@@ -1,12 +1,6 @@
 import React, { useState } from 'react';
-import { Droplets, Eye, EyeOff, Lock, Server, ShieldCheck, User as UserIcon } from 'lucide-react';
-import {
-  api,
-  getApiBaseUrl,
-  getDefaultApiBaseUrl,
-  setApiBaseUrl,
-  setStoredToken,
-} from '../api';
+import { Droplets, Eye, EyeOff, Lock, ShieldCheck, User as UserIcon } from 'lucide-react';
+import { api, setStoredToken } from '../api';
 import type { User } from '../types';
 
 interface LoginViewProps {
@@ -31,17 +25,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [showServerConfig, setShowServerConfig] = useState(false);
-  const [serverUrl, setServerUrl] = useState(getApiBaseUrl());
-
-  const defaultServerUrl = getDefaultApiBaseUrl();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
-      setApiBaseUrl(serverUrl);
       const res = await api.login(username.trim(), password);
       setStoredToken(res.access_token);
       onSuccess(res.user);
@@ -176,53 +165,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
           </form>
 
           <div className="mt-8 pt-5 border-t border-stone-200">
-            <div className="flex items-start justify-between gap-4">
-              <span className="inline-flex items-start gap-2 text-xs leading-relaxed text-stone-500">
-                <ShieldCheck className="w-3.5 h-3.5 mt-0.5 shrink-0 text-red-600" />
-                Role-scoped access · Super Admin to Area Level
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowServerConfig((v) => !v)}
-                className="inline-flex items-center gap-1.5 shrink-0 text-xs text-stone-400 hover:text-stone-700 transition cursor-pointer"
-              >
-                <Server className="w-3 h-3" />
-                API URL
-              </button>
-            </div>
-
-            {showServerConfig && (
-              <div className="mt-4 p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
-                <div className="flex items-start justify-between gap-3">
-                  <label
-                    htmlFor="login-server-url"
-                    className="block text-[11px] leading-relaxed font-medium text-stone-500"
-                  >
-                    Backend Server URL (blank = same domain on web; Android uses your Render URL)
-                  </label>
-                  {serverUrl.trim().replace(/\/+$/, '') !== defaultServerUrl && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setServerUrl(defaultServerUrl);
-                        setApiBaseUrl('');
-                      }}
-                      className="text-[11px] font-semibold text-red-600 hover:underline shrink-0 cursor-pointer"
-                    >
-                      Reset
-                    </button>
-                  )}
-                </div>
-                <input
-                  id="login-server-url"
-                  type="text"
-                  value={serverUrl}
-                  onChange={(e) => setServerUrl(e.target.value)}
-                  placeholder={defaultServerUrl || 'https://your-app.onrender.com'}
-                  className="w-full h-9 px-3 rounded-lg border border-stone-300 text-xs bg-white focus:outline-none focus:ring-4 focus:ring-red-600/15 focus:border-red-600"
-                />
-              </div>
-            )}
+            <span className="inline-flex items-start gap-2 text-xs leading-relaxed text-stone-500">
+              <ShieldCheck className="w-3.5 h-3.5 mt-0.5 shrink-0 text-red-600" />
+              Role-scoped access · Super Admin to Area Level
+            </span>
           </div>
         </div>
       </main>

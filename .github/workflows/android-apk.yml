@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: 'Backend Render URL (optional — defaults to VITE_API_BASE_URL repo variable or https://bloodlink-5ohy.onrender.com)'
+        description: 'Backend Render URL (optional — defaults to VITE_API_BASE_URL repo variable or https://blood-donors.onrender.com)'
         required: false
         default: ''
   push:
@@ -49,7 +49,7 @@ jobs:
       - name: Build web bundle for Android
         working-directory: frontend
         env:
-          VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://bloodlink-5ohy.onrender.com' }}
+          VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://blood-donors.onrender.com' }}
         run: |
           echo "Using VITE_API_BASE_URL=$VITE_API_BASE_URL"
           npm run build
@@ -79,9 +79,8 @@ jobs:
 
       - name: Write build summary
         env:
-          API_URL: ${{ inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://bloodlink-5ohy.onrender.com' }}
+          API_URL: ${{ inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://blood-donors.onrender.com' }}
         run: |
           echo "### BloodLink Android APK Ready" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Baked-in Backend API URL:** \`$API_URL\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Artifact:** Download \`bloodlink-apk\` below, unzip it, and install \`bloodlink.apk\` on Android." >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Tip:** You can also change the URL anytime on the app login screen by tapping **API URL**." >> "$GITHUB_STEP_SUMMARY"
