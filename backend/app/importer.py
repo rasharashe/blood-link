@@ -138,9 +138,11 @@ def _parse_bool_value(val: object) -> bool:
     raise ValueError(f"Invalid availability value '{s}' (use Yes or No)")
 
 
-def _parse_gender(val: object) -> str:
+def _parse_gender(val: object, required: bool = False) -> str:
     s = _cell_to_str(val).lower()
     if not s:
+        if required:
+            raise ValueError("Missing 'gender' (use Male, Female, or Other)")
         return "Male"
     if s in ("m", "male"):
         return "Male"
@@ -340,8 +342,8 @@ def generate_sample_xlsx(conn: DBConnection, user: UserOut) -> bytes:
         ["blood_group", "Required", "One of: A+, A-, B+, B-, AB+, AB-, O+, O-"],
         ["phone", "Required", "Phone number (7-20 digits)"],
         ["date_of_birth", "Required", "YYYY-MM-DD or DD-MM-YYYY (donor age up to 100; under-18 allowed; fallback: age column)"],
-        ["gender", "Optional", "Male, Female, or Other (defaults to Male)"],
-        ["house_name", "Optional", "Donor's House Name"],
+        ["gender", "Required", "Male, Female, or Other"],
+        ["house_name", "Required", "Donor's House Name"],
         ["area", "Required (or Default Area)", "Exact Area name from your scope (see list below; 'city' header also accepted)"],
         ["panchayat", "Optional", "Helpful if two Panchayats share the same Area name"],
         ["whatsapp", "Optional", "Defaults to phone number if left blank"],
@@ -734,7 +736,9 @@ def import_donors_from_file(
                     raise ValueError(f"Age {age} must be between 0 and 100")
                 dob_str = f"{date.today().year - age}-01-01"
 
-            gender = _parse_gender(raw_gender)
+            gender = _parse_gender(raw_gender, required=True)
+            if not raw_house_name:
+                raise ValueError("Missing 'house_name'")
             last_donated_date = _parse_date_value(raw_last_donated)
             is_available = _parse_bool_value(raw_available)
 

@@ -34,6 +34,7 @@ from .schemas import (
     CreatePanchayatRequest,
     DonorCreate,
     DonorOut,
+    DonorPageOut,
     DonorUpdate,
     LoginRequest,
     LoginResponse,
@@ -109,18 +110,22 @@ def _donor_row_to_out(row: DBRow) -> DonorOut:
     )
 
 
-DONOR_SELECT = """
+DONOR_FROM = """
+    FROM donors dn
+    JOIN cities c ON c.id = dn.city_id
+    JOIN panchayats p ON p.id = c.panchayat_id
+    JOIN mandalams m ON m.id = p.mandalam_id
+    JOIN districts d ON d.id = m.district_id
+"""
+
+DONOR_SELECT = f"""
     SELECT
         dn.*,
         c.name AS city_name,
         p.id AS panchayat_id, p.name AS panchayat_name,
         m.id AS mandalam_id, m.name AS mandalam_name,
         d.id AS district_id, d.name AS district_name
-    FROM donors dn
-    JOIN cities c ON c.id = dn.city_id
-    JOIN panchayats p ON p.id = c.panchayat_id
-    JOIN mandalams m ON m.id = p.mandalam_id
-    JOIN districts d ON d.id = m.district_id
+    {DONOR_FROM}
 """
 
 
@@ -269,18 +274,16 @@ def change_password(
 # ---------------- DONORS ----------------
 
 
-@app.get("/api/donors", response_model=List[DonorOut])
-def list_donors(
+def _build_donor_query_filters(
+    conn: DBConnection,
+    current_user: UserOut,
     blood_group: Optional[BloodGroup] = None,
     include_compatible: bool = False,
-    q: Optional[str] = Query(default=None, max_length=100),
+    q: Optional[str] = None,
     district_id: Optional[int] = None,
     mandalam_id: Optional[int] = None,
     panchayat_id: Optional[int] = None,
     city_id: Optional[int] = None,
-    only_available: bool = False,
-    current_user: UserOut = Depends(get_current_user),
-    conn: DBConnection = Depends(get_db),
 ):
     clauses, params = _build_donor_scope_clause(
         conn, current_user, district_id, mandalam_id, panchayat_id, city_id
@@ -301,7 +304,25 @@ def list_donors(
         clauses.append("(dn.full_name LIKE ? OR dn.house_name LIKE ? OR dn.phone LIKE ? OR dn.address_note LIKE ? OR c.name LIKE ?)")
         params.extend([like_term, like_term, like_term, like_term, like_term])
 
-    where_sql = " AND ".join(clauses)
+    return " AND ".join(clauses), params
+
+
+@app.get("/api/donors", response_model=List[DonorOut])
+def list_donors(
+    blood_group: Optional[BloodGroup] = None,
+    include_compatible: bool = False,
+    q: Optional[str] = Query(default=None, max_length=100),
+    district_id: Optional[int] = None,
+    mandalam_id: Optional[int] = None,
+    panchayat_id: Optional[int] = None,
+    city_id: Optional[int] = None,
+    only_available: bool = False,
+    current_user: UserOut = Depends(get_current_user),
+    conn: DBConnection = Depends(get_db),
+):
+    where_sql, params = _build_donor_query_filters(
+        conn, current_user, blood_group, include_compatible, q, district_id, mandalam_id, panchayat_id, city_id
+    )
     rows = conn.execute(
         f"{DONOR_SELECT} WHERE {where_sql} ORDER BY dn.is_available DESC, dn.updated_at DESC, dn.id DESC",
         params,
@@ -311,6 +332,66 @@ def list_donors(
     if only_available:
         donors = [d for d in donors if d.can_donate_now]
     return donors
+
+
+@app.get("/api/donors/paginated", response_model=DonorPageOut)
+def list_donors_paginated(
+    blood_group: Optional[BloodGroup] = None,
+    include_compatible: bool = False,
+    q: Optional[str] = Query(default=None, max_length=100),
+    district_id: Optional[int] = None,
+    mandalam_id: Optional[int] = None,
+    panchayat_id: Optional[int] = None,
+    city_id: Optional[int] = None,
+    only_available: bool = False,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=24, ge=1, le=200),
+    current_user: UserOut = Depends(get_current_user),
+    conn: DBConnection = Depends(get_db),
+):
+    where_sql, params = _build_donor_query_filters(
+        conn, current_user, blood_group, include_compatible, q, district_id, mandalam_id, panchayat_id, city_id
+    )
+
+    if only_available:
+        rows = conn.execute(
+            f"{DONOR_SELECT} WHERE {where_sql} ORDER BY dn.is_available DESC, dn.updated_at DESC, dn.id DESC",
+            params,
+        ).fetchall()
+        filtered = [d for d in (_donor_row_to_out(r) for r in rows) if d.can_donate_now]
+        total = len(filtered)
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        effective_page = min(page, total_pages)
+        offset = (effective_page - 1) * page_size
+        return DonorPageOut(
+            items=filtered[offset : offset + page_size],
+            total=total,
+            page=effective_page,
+            page_size=page_size,
+            total_pages=total_pages,
+        )
+
+    count_row = conn.execute(
+        f"SELECT COUNT(*) AS cnt {DONOR_FROM} WHERE {where_sql}",
+        params,
+    ).fetchone()
+    total = int(count_row["cnt"]) if count_row else 0
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    effective_page = min(page, total_pages)
+    offset = (effective_page - 1) * page_size
+
+    rows = conn.execute(
+        f"{DONOR_SELECT} WHERE {where_sql} ORDER BY dn.is_available DESC, dn.updated_at DESC, dn.id DESC LIMIT ? OFFSET ?",
+        [*params, page_size, offset],
+    ).fetchall()
+
+    return DonorPageOut(
+        items=[_donor_row_to_out(r) for r in rows],
+        total=total,
+        page=effective_page,
+        page_size=page_size,
+        total_pages=total_pages,
+    )
 
 
 @app.get("/api/donors/stats")

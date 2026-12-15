@@ -364,7 +364,7 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
 
     wb = Workbook()
     ws = wb.active
-    ws.append(["full_name", "blood_group", "phone", "date_of_birth", "gender", "city", "is_available"])
+    ws.append(["full_name", "blood_group", "phone", "date_of_birth", "gender", "house_name", "city", "is_available"])
     blood_groups = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"]
     cities = ["Tirur Town", "Payyanangadi", "Perinthalmanna Town"]
     for i in range(1000):
@@ -375,6 +375,7 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
             f"98470{i:05d}",
             f"{birth_year:04d}-{(i % 12) + 1:02d}-{(i % 27) + 1:02d}",
             "Male" if i % 2 == 0 else "Female",
+            f"House {i + 1}",
             cities[i % len(cities)],
             "Yes",
         ])
@@ -389,6 +390,22 @@ def test_donor_lifecycle_dob_and_1000_donor_bulk_import(client: TestClient):
     assert import_resp.status_code == 200
     assert import_resp.json()["created_count"] == 1000
     assert len(client.get("/api/donors", headers=sa_headers).json()) == 1002
+
+    # Verify paginated endpoint across 1,002 donors
+    p1 = client.get("/api/donors/paginated?page=1&page_size=24", headers=sa_headers)
+    assert p1.status_code == 200
+    p1_json = p1.json()
+    assert p1_json["total"] == 1002
+    assert p1_json["page"] == 1
+    assert p1_json["page_size"] == 24
+    assert p1_json["total_pages"] == 42
+    assert len(p1_json["items"]) == 24
+
+    p_last = client.get("/api/donors/paginated?page=999&page_size=24", headers=sa_headers)
+    assert p_last.status_code == 200
+    p_last_json = p_last.json()
+    assert p_last_json["page"] == 42
+    assert len(p_last_json["items"]) == 18
 
 
 def test_duplicate_phone_restriction(client: TestClient):
@@ -478,10 +495,10 @@ def test_duplicate_phone_restriction(client: TestClient):
 
     # Bulk CSV import upserts existing donor by phone (updates house_name/DOB) and rejects in-file duplicate
     csv_body = "\n".join([
-        "full_name,blood_group,phone,date_of_birth,house_name,area",
-        "First Donor Updated,O+,+91 9847111001,1994-01-01,Rose Villa,Tirur Town",
-        "Fresh Valid,A-,9847999000,1996-06-15,Green House,Tirur Town",
-        "File Duplicate,B+,09847999000,1996-06-15,Other House,Payyanangadi",
+        "full_name,blood_group,phone,date_of_birth,gender,house_name,area",
+        "First Donor Updated,O+,+91 9847111001,1994-01-01,Male,Rose Villa,Tirur Town",
+        "Fresh Valid,A-,9847999000,1996-06-15,Female,Green House,Tirur Town",
+        "File Duplicate,B+,09847999000,1996-06-15,Male,Other House,Payyanangadi",
     ]).encode("utf-8")
     imp = client.post(
         "/api/donors/import",
@@ -588,11 +605,13 @@ def test_bulk_import_auto_create_missing_areas_and_permissions(client: TestClien
     city_headers = auth_header(client, "city_tirurtown", "password123")
 
     csv_payload = (
-        "full_name,blood_group,phone,date_of_birth,gender,area,panchayat\n"
-        "Alice NewArea,O+,9847700001,1998-04-12,Female,Brand New Area,\n"
-        "Bob SameNewArea,A+,9847700002,1997-05-10,Male,Brand New Area,\n"
-        "Charlie ExplicitPanch,B+,9847700003,1996-06-15,Male,PMNA Auto Area,Perinthalmanna\n"
-        "Bad Row,INVALID,9847700004,1996-06-15,Male,Should Not Exist Area,\n"
+        "full_name,blood_group,phone,date_of_birth,gender,house_name,area,panchayat\n"
+        "Alice NewArea,O+,9847700001,1998-04-12,Female,Rose Villa,Brand New Area,\n"
+        "Bob SameNewArea,A+,9847700002,1997-05-10,Male,Green House,Brand New Area,\n"
+        "Charlie ExplicitPanch,B+,9847700003,1996-06-15,Male,Hill View,PMNA Auto Area,Perinthalmanna\n"
+        "Missing Gender,O+,9847700010,1996-06-15,,Blue House,Brand New Area,\n"
+        "Missing House,O+,9847700011,1996-06-15,Male,,Brand New Area,\n"
+        "Bad Row,INVALID,9847700004,1996-06-15,Male,Test House,Should Not Exist Area,\n"
     ).encode("utf-8")
 
     # Area coordinator cannot auto-create areas
@@ -617,7 +636,9 @@ def test_bulk_import_auto_create_missing_areas_and_permissions(client: TestClien
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["created_count"] == 3
-    assert body["skipped_count"] == 1
+    assert body["skipped_count"] == 3
+    assert any("gender" in err["reason"].lower() for err in body["errors"])
+    assert any("house_name" in err["reason"].lower() for err in body["errors"])
     assert body["created_areas_count"] == 2
     assert "Brand New Area (Tirur Municipality)" in body["created_areas"]
     assert "PMNA Auto Area (Perinthalmanna)" in body["created_areas"]
@@ -639,7 +660,7 @@ def test_bulk_import_auto_create_missing_areas_and_permissions(client: TestClien
         files={
             "file": (
                 "p_bad.csv",
-                b"full_name,blood_group,phone,date_of_birth,area\nDave,O+,9847700005,1995-01-01,Outside Area\n",
+                b"full_name,blood_group,phone,date_of_birth,gender,house_name,area\nDave,O+,9847700005,1995-01-01,Male,Oak Villa,Outside Area\n",
                 "text/csv",
             )
         },
@@ -653,7 +674,7 @@ def test_bulk_import_auto_create_missing_areas_and_permissions(client: TestClien
         files={
             "file": (
                 "p_ok.csv",
-                b"full_name,blood_group,phone,date_of_birth,area\nEva Panch,AB+,9847700006,1995-02-02,Tirur East Ward\n",
+                b"full_name,blood_group,phone,date_of_birth,gender,house_name,area\nEva Panch,AB+,9847700006,1995-02-02,Female,Pearl House,Tirur East Ward\n",
                 "text/csv",
             )
         },

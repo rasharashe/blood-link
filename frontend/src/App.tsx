@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Droplets,
   FileSpreadsheet,
@@ -53,6 +55,11 @@ export function App() {
   const [filterMandalamId, setFilterMandalamId] = useState<number | ''>('');
   const [filterPanchayatId, setFilterPanchayatId] = useState<number | ''>('');
   const [filterCityId, setFilterCityId] = useState<number | ''>('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(24);
+  const [totalDonorsCount, setTotalDonorsCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const donorListTopRef = useRef<HTMLDivElement | null>(null);
 
   // Modals & UI feedback
   const [donorModalOpen, setDonorModalOpen] = useState(false);
@@ -81,30 +88,43 @@ export function App() {
     setHierarchy(h);
   }, []);
 
-  const loadDonorsAndStats = useCallback(async () => {
+  const loadStats = useCallback(async () => {
+    if (!user) return;
+    try {
+      const statData = await api.donorStats({
+        district_id: filterDistrictId,
+        mandalam_id: filterMandalamId,
+        panchayat_id: filterPanchayatId,
+        city_id: filterCityId,
+      });
+      setStats(statData);
+    } catch {
+      // ignore if stats fail independently; donor list surfaces errors
+    }
+  }, [user, filterDistrictId, filterMandalamId, filterPanchayatId, filterCityId]);
+
+  const loadDonors = useCallback(async () => {
     if (!user) return;
     setLoadingData(true);
     setBannerError(null);
     try {
-      const [donorList, statData] = await Promise.all([
-        api.listDonors({
-          blood_group: selectedBg,
-          include_compatible: includeCompatible && Boolean(selectedBg),
-          q: searchQuery,
-          district_id: filterDistrictId,
-          mandalam_id: filterMandalamId,
-          panchayat_id: filterPanchayatId,
-          city_id: filterCityId,
-        }),
-        api.donorStats({
-          district_id: filterDistrictId,
-          mandalam_id: filterMandalamId,
-          panchayat_id: filterPanchayatId,
-          city_id: filterCityId,
-        }),
-      ]);
-      setDonors(donorList);
-      setStats(statData);
+      const pageData = await api.listDonorsPage({
+        blood_group: selectedBg,
+        include_compatible: includeCompatible && Boolean(selectedBg),
+        q: searchQuery,
+        district_id: filterDistrictId,
+        mandalam_id: filterMandalamId,
+        panchayat_id: filterPanchayatId,
+        city_id: filterCityId,
+        page,
+        page_size: pageSize,
+      });
+      setDonors(pageData.items);
+      setTotalDonorsCount(pageData.total);
+      setTotalPages(pageData.total_pages);
+      if (pageData.page !== page) {
+        setPage(pageData.page);
+      }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Failed to load donors');
     } finally {
@@ -119,7 +139,13 @@ export function App() {
     filterMandalamId,
     filterPanchayatId,
     filterCityId,
+    page,
+    pageSize,
   ]);
+
+  const loadDonorsAndStats = useCallback(async () => {
+    await Promise.all([loadDonors(), loadStats()]);
+  }, [loadDonors, loadStats]);
 
   useEffect(() => {
     if (!user) return;
@@ -128,8 +154,13 @@ export function App() {
 
   useEffect(() => {
     if (!user) return;
-    loadDonorsAndStats();
-  }, [user, loadDonorsAndStats]);
+    loadStats();
+  }, [user, loadStats]);
+
+  useEffect(() => {
+    if (!user) return;
+    loadDonors();
+  }, [user, loadDonors]);
 
   const handleLogout = () => {
     setStoredToken(null);
@@ -143,6 +174,9 @@ export function App() {
     setFilterCityId('');
     setSelectedBg('');
     setSearchQuery('');
+    setPage(1);
+    setTotalDonorsCount(0);
+    setTotalPages(1);
     setActiveTab('donors');
   };
 
@@ -422,7 +456,10 @@ export function App() {
                       <button
                         key={item.bg}
                         type="button"
-                        onClick={() => setSelectedBg(selectedBg === item.bg ? '' : item.bg)}
+                        onClick={() => {
+                          setSelectedBg(selectedBg === item.bg ? '' : item.bg);
+                          setPage(1);
+                        }}
                         className={`px-2 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
                           item.total === 0
                             ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
@@ -473,6 +510,7 @@ export function App() {
                       onClick={() => {
                         setSelectedBg('');
                         setIncludeCompatible(false);
+                        setPage(1);
                       }}
                       className="text-xs font-semibold text-red-600 hover:underline cursor-pointer"
                     >
@@ -488,7 +526,10 @@ export function App() {
                       <button
                         key={bg}
                         type="button"
-                        onClick={() => setSelectedBg(active ? '' : bg)}
+                        onClick={() => {
+                          setSelectedBg(active ? '' : bg);
+                          setPage(1);
+                        }}
                         className={`rounded-xl p-2.5 text-center border transition cursor-pointer ${
                           active
                             ? 'bg-red-600 text-white border-red-600 shadow-sm shadow-red-600/20'
@@ -518,7 +559,10 @@ export function App() {
                   <input
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setPage(1);
+                    }}
                     placeholder="Search donor name, house name, phone, or landmark..."
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-red-500"
                   />
@@ -594,6 +638,7 @@ export function App() {
                       setFilterMandalamId('');
                       setFilterPanchayatId('');
                       setFilterCityId('');
+                      setPage(1);
                     }}
                     className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                   >
@@ -614,6 +659,7 @@ export function App() {
                       setFilterMandalamId(val);
                       setFilterPanchayatId('');
                       setFilterCityId('');
+                      setPage(1);
                     }}
                     className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                   >
@@ -636,6 +682,7 @@ export function App() {
                       const val = e.target.value ? Number(e.target.value) : '';
                       setFilterPanchayatId(val);
                       setFilterCityId('');
+                      setPage(1);
                     }}
                     className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                   >
@@ -651,7 +698,10 @@ export function App() {
                 {user.role !== 'city_coord' && hierarchy && (
                   <select
                     value={filterCityId}
-                    onChange={(e) => setFilterCityId(e.target.value ? Number(e.target.value) : '')}
+                    onChange={(e) => {
+                      setFilterCityId(e.target.value ? Number(e.target.value) : '');
+                      setPage(1);
+                    }}
                     className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                   >
                     <option value="">All Areas</option>
@@ -675,12 +725,53 @@ export function App() {
                     <input
                       type="checkbox"
                       checked={includeCompatible}
-                      onChange={(e) => setIncludeCompatible(e.target.checked)}
+                      onChange={(e) => {
+                        setIncludeCompatible(e.target.checked);
+                        setPage(1);
+                      }}
                       className="w-4 h-4 accent-red-600 rounded"
                     />
                     Include Compatible Groups
                   </label>
                 )}
+              </div>
+            </div>
+
+            {/* Donor Results Summary & Per-Page Selector */}
+            <div
+              ref={donorListTopRef}
+              className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-600"
+            >
+              <div>
+                {totalDonorsCount > 0 ? (
+                  <span>
+                    Showing{' '}
+                    <span className="font-semibold text-slate-900">
+                      {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalDonorsCount)}
+                    </span>{' '}
+                    of <span className="font-semibold text-slate-900">{totalDonorsCount}</span> donors
+                  </span>
+                ) : (
+                  <span>0 donors</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <label htmlFor="page-size-select" className="text-slate-500">
+                  Per page:
+                </label>
+                <select
+                  id="page-size-select"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(1);
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+                >
+                  <option value={24}>24</option>
+                  <option value={48}>48</option>
+                  <option value={96}>96</option>
+                </select>
               </div>
             </div>
 
@@ -696,19 +787,99 @@ export function App() {
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                {donors.map((donor) => (
-                  <DonorCard
-                    key={donor.id}
-                    donor={donor}
-                    onEdit={(d) => {
-                      setEditingDonor(d);
-                      setDonorModalOpen(true);
-                    }}
-                    onDelete={handleDeleteDonor}
-                  />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {donors.map((donor) => (
+                    <DonorCard
+                      key={donor.id}
+                      donor={donor}
+                      onEdit={(d) => {
+                        setEditingDonor(d);
+                        setDonorModalOpen(true);
+                      }}
+                      onDelete={handleDeleteDonor}
+                    />
+                  ))}
+                </div>
+
+                {totalPages > 1 && (
+                  <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-xs flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-slate-500">
+                      Page <span className="font-semibold text-slate-900">{page}</span> of{' '}
+                      <span className="font-semibold text-slate-900">{totalPages}</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={page <= 1}
+                        onClick={() => {
+                          setPage((p) => Math.max(1, p - 1));
+                          donorListTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        Prev
+                      </button>
+
+                      {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                        .filter(
+                          (pNum) =>
+                            pNum === 1 ||
+                            pNum === totalPages ||
+                            Math.abs(pNum - page) <= 1,
+                        )
+                        .reduce<Array<number | 'ellipsis'>>((acc, pNum, idx, arr) => {
+                          if (idx > 0 && pNum - arr[idx - 1] > 1) {
+                            acc.push('ellipsis');
+                          }
+                          acc.push(pNum);
+                          return acc;
+                        }, [])
+                        .map((item, idx) =>
+                          item === 'ellipsis' ? (
+                            <span key={`el-${idx}`} className="px-1.5 text-xs text-slate-400">
+                              ...
+                            </span>
+                          ) : (
+                            <button
+                              key={item}
+                              type="button"
+                              onClick={() => {
+                                setPage(item);
+                                donorListTopRef.current?.scrollIntoView({
+                                  behavior: 'smooth',
+                                  block: 'start',
+                                });
+                              }}
+                              className={`min-w-[32px] h-8 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                                item === page
+                                  ? 'bg-red-600 text-white shadow-xs shadow-red-600/20'
+                                  : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {item}
+                            </button>
+                          ),
+                        )}
+
+                      <button
+                        type="button"
+                        disabled={page >= totalPages}
+                        onClick={() => {
+                          setPage((p) => Math.min(totalPages, p + 1));
+                          donorListTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Next
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}

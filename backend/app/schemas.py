@@ -267,6 +267,14 @@ class DonorOut(BaseModel):
     updated_at: str
 
 
+class DonorPageOut(BaseModel):
+    items: List[DonorOut]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
 class CreateDistrictRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
 

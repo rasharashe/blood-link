@@ -178,6 +178,12 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
                     <code className="font-semibold text-slate-800">date_of_birth</code> — YYYY-MM-DD (or fallback <code className="font-semibold text-slate-800">age</code>)
                   </li>
                   <li>
+                    <code className="font-semibold text-slate-800">gender</code> — Male / Female / Other
+                  </li>
+                  <li>
+                    <code className="font-semibold text-slate-800">house_name</code> — Donor&apos;s house name
+                  </li>
+                  <li>
                     <code className="font-semibold text-slate-800">area</code> — Area name (or pick Default Area below)
                   </li>
                 </ul>
@@ -186,12 +192,6 @@ export const ImportDonorsModal: React.FC<ImportDonorsModalProps> = ({
               <div className="bg-white rounded-lg p-2.5 border border-slate-200/70 space-y-1">
                 <div className="font-semibold text-slate-700">Optional Columns</div>
                 <ul className="text-slate-600 space-y-0.5">
-                  <li>
-                    <code className="font-semibold text-slate-800">house_name</code> — Donor&apos;s house name
-                  </li>
-                  <li>
-                    <code className="font-semibold text-slate-800">gender</code> — Male / Female / Other
-                  </li>
                   <li>
                     <code className="font-semibold text-slate-800">panchayat</code> — Needed only if area name repeats
                   </li>

@@ -90,6 +90,14 @@ export interface DonorStats {
   unit_breakdown: Array<{ name: string; total: number; available_now: number }>;
 }
 
+export interface DonorPage {
+  items: Donor[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
 export interface OrgHierarchy {
   district: { id: number; name: string } | null;
   districts: Array<{ id: number; name: string }>;

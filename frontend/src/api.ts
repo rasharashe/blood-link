@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import type {
   BloodGroup,
   Donor,
+  DonorPage,
   DonorStats,
   GenderType,
   ImportResult,
@@ -101,6 +102,33 @@ export const api = {
     if (params.only_available) sp.set('only_available', 'true');
     const qs = sp.toString();
     return request<Donor[]>(`/api/donors${qs ? `?${qs}` : ''}`);
+  },
+
+  listDonorsPage: (params: {
+    blood_group?: BloodGroup | '';
+    include_compatible?: boolean;
+    q?: string;
+    district_id?: number | '';
+    mandalam_id?: number | '';
+    panchayat_id?: number | '';
+    city_id?: number | '';
+    only_available?: boolean;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.blood_group) sp.set('blood_group', params.blood_group);
+    if (params.include_compatible) sp.set('include_compatible', 'true');
+    if (params.q?.trim()) sp.set('q', params.q.trim());
+    if (params.district_id) sp.set('district_id', String(params.district_id));
+    if (params.mandalam_id) sp.set('mandalam_id', String(params.mandalam_id));
+    if (params.panchayat_id) sp.set('panchayat_id', String(params.panchayat_id));
+    if (params.city_id) sp.set('city_id', String(params.city_id));
+    if (params.only_available) sp.set('only_available', 'true');
+    if (params.page) sp.set('page', String(params.page));
+    if (params.page_size) sp.set('page_size', String(params.page_size));
+    const qs = sp.toString();
+    return request<DonorPage>(`/api/donors/paginated${qs ? `?${qs}` : ''}`);
   },
 
   donorStats: (params: {
