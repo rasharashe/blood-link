@@ -114,7 +114,7 @@ export const DonorCard: React.FC<DonorCardProps> = ({
               <span className="text-slate-400">Area:</span> {donor.address_note}
             </p>
           )}
-          <p>
+          {/* <p>
             <span className="text-slate-400">Last Donated:</span>{' '}
             {donor.last_donated_date ? (
               <>
@@ -123,7 +123,7 @@ export const DonorCard: React.FC<DonorCardProps> = ({
             ) : (
               'No recent donation recorded'
             )}
-          </p>
+          </p> */}
           {donor.notes && (
             <p className="text-slate-500 line-clamp-1">
               <span className="text-slate-400">Note:</span> {donor.notes}

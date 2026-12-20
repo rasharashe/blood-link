@@ -285,7 +285,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
               </select>
             </div>
 
-            <div>
+            {/* <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Last Donated Date</label>
               <input
                 type="date"
@@ -294,7 +294,7 @@ export const DonorModal: React.FC<DonorModalProps> = ({
                 onChange={(e) => setLastDonatedDate(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-red-500"
               />
-            </div>
+            </div> */}
           </div>
 
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
@@ -313,9 +313,8 @@ export const DonorModal: React.FC<DonorModalProps> = ({
               </div>
             ) : (
               <div
-                className={`grid grid-cols-1 ${
-                  user.role === 'super_admin' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
-                } gap-2.5`}
+                className={`grid grid-cols-1 ${user.role === 'super_admin' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                  } gap-2.5`}
               >
                 {user.role === 'super_admin' && (
                   <div>
