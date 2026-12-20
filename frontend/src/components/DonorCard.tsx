@@ -107,14 +107,14 @@ export const DonorCard: React.FC<DonorCardProps> = ({
         </div>
       </div>
 
-      {(donor.address_note || donor.notes || donor.last_donated_date) && (
+      {/* {(donor.address_note || donor.notes || donor.last_donated_date) && (
         <div className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 space-y-1 border border-slate-100">
           {donor.address_note && (
             <p className="truncate">
               <span className="text-slate-400">Area:</span> {donor.address_note}
             </p>
           )}
-          {/* <p>
+          <p>
             <span className="text-slate-400">Last Donated:</span>{' '}
             {donor.last_donated_date ? (
               <>
@@ -123,14 +123,14 @@ export const DonorCard: React.FC<DonorCardProps> = ({
             ) : (
               'No recent donation recorded'
             )}
-          </p> */}
+          </p>
           {donor.notes && (
             <p className="text-slate-500 line-clamp-1">
               <span className="text-slate-400">Note:</span> {donor.notes}
             </p>
           )}
         </div>
-      )}
+      )} */}
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
         <div className="flex items-center gap-1.5">
